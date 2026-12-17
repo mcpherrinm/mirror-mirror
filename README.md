@@ -1,6 +1,7 @@
 # Mirror Mirror
 
 > Mirror, Mirror, on the wall. 
+>
 > Who in Merkle Tree Certificates is the most updated of all?
 
 Mirror Mirror is a pull-based mirror for Merkle Tree Certificates.
