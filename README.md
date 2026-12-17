@@ -18,7 +18,7 @@ only push to mirrors that have fallen behind.
 
 ```mermaid
 stateDiagram
-    Direction TB
+    Direction LR
     state Mirrors {
         Mirror1
         Mirror2
