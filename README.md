@@ -16,3 +16,30 @@ It also supports pushing to other mirrors, to keep them up to date. Which set
 of mirrors are pushed to is configurable, as well as an optional delay so we
 only push to mirrors that have fallen behind.
 
+```mermaid
+stateDiagram
+    Direction TB
+    state Mirrors {
+        Mirror1
+        Mirror2
+        Mirror3
+    }
+    state Issuers {
+        Issuer1
+        Issuer2
+        Issuer3
+    }
+    Issuer1 --> MirrorMirror
+    Issuer2 --> MirrorMirror
+    Issuer3 --> MirrorMirror
+    Mirror1 --> MirrorMirror
+    Mirror2 --> MirrorMirror
+    Mirror3 --> MirrorMirror
+    MirrorMirror --> Mirror3
+
+
+    State MirrorMirror {
+        Direction LR
+        ld: Log Data
+    }
+```
