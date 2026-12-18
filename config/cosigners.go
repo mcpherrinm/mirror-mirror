@@ -1,7 +1,13 @@
 package config
 
 import (
+	"crypto"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/hex"
 	"encoding/json/v2"
+	"encoding/pem"
+	"fmt"
 	"time"
 )
 
@@ -198,4 +204,32 @@ func ParseCosignerList(data []byte) (*CosignerList, error) {
 		return nil, err
 	}
 	return &list, nil
+}
+
+// ParseCosignerKeys parses a PEM file of cosigner public keys, like in
+// https://www.gstatic.com/mtcs/cosigners/v1/cosigners.pem.
+// The map keys will match the cosigner list's Signer.KeySHA256
+func ParseCosignerKeys(data []byte) (map[string]crypto.PublicKey, error) {
+	keys := make(map[string]crypto.PublicKey)
+	for {
+		var block *pem.Block
+		block, data = pem.Decode(data)
+		if block == nil {
+			break
+		}
+		if block.Type != "PUBLIC KEY" {
+			return nil, fmt.Errorf("unexpected PEM block type %q", block.Type)
+		}
+		sum := sha256.Sum256(block.Bytes)
+		id := hex.EncodeToString(sum[:])
+		key, err := x509.ParsePKIXPublicKey(block.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("parsing key %s: %w", id, err)
+		}
+		if _, ok := keys[id]; ok {
+			return nil, fmt.Errorf("duplicate key %s", id)
+		}
+		keys[id] = key
+	}
+	return keys, nil
 }
