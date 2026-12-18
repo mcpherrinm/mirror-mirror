@@ -60,12 +60,36 @@ type Operator struct {
 type State string
 
 const (
-	StateUnset     State = "UNSET"
 	StateCandidate State = "CANDIDATE"
 	StateQualified State = "QUALIFIED"
 	StateUsable    State = "USABLE"
 	StateFrozen    State = "FROZEN"
 	StateRemoved   State = "REMOVED"
+)
+
+// CosignerType is whether a cosigner is a mirror or an issuer log.
+type CosignerType string
+
+const (
+	CosignerTypeIssuer CosignerType = "ISSUER"
+	CosignerTypeMirror CosignerType = "MIRROR"
+)
+
+// Realm is a log's authentication realm.
+type Realm string
+
+const (
+	RealmUntrustedValidationOnly Realm = "UNTRUSTED_VALIDATION_ONLY"
+	RealmPubliclyTrusted         Realm = "PUBLICLY_TRUSTED"
+)
+
+// SpecVersion is a version of the draft-ietf-plants-merkle-tree-certs
+// specification.
+type SpecVersion string
+
+const (
+	SpecVersionDraft05 SpecVersion = "DRAFT05"
+	SpecVersionDraft07 SpecVersion = "DRAFT07"
 )
 
 type StateChange struct {
@@ -143,13 +167,13 @@ type Signer struct {
 	// Cosigner type
 	//
 	// Whether the cosigner is a mirror or an issuer log.
-	Type string `json:"type"`
+	Type CosignerType `json:"type"`
 	// Realm is from cosigners_schema.json:
 	// Authentication realm
 	//
 	// Log's authentication realm. Only PUBLICLY_TRUSTED logs are trusted by
 	// default in Chrome.
-	Realm string `json:"realm"`
+	Realm Realm `json:"realm"`
 	// KeySHA256 is from cosigners_schema.json:
 	// SHA256 hash of the cosigner's key
 	//
@@ -161,7 +185,7 @@ type Signer struct {
 	//
 	// Version of the draft-ietf-plants-merkle-tree-certs specification
 	// implemented by this cosigner.
-	SpecVersion string `json:"spec_version"`
+	SpecVersion SpecVersion `json:"spec_version"`
 }
 
 // Issuer is an issuance log for an MTC CA.

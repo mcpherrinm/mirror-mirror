@@ -24,12 +24,13 @@ func TestParseCosigners(t *testing.T) {
 			len(list.Operators), len(list.Issuers), len(list.Mirrors))
 	}
 	iss := list.Issuers[0]
-	if iss.FriendlyName != "mtcs.dev Test CA 2" || iss.Type != "ISSUER" ||
-		iss.MaxCertLifetimeSeconds != 604800 || iss.StateHistory[0].State != StateUsable || iss.StateHistory[0].StateStart.IsZero() {
+	if iss.FriendlyName != "mtcs.dev Test CA 2" || iss.Type != CosignerTypeIssuer ||
+		iss.MaxCertLifetimeSeconds != 604800 || iss.StateHistory[0].State != StateUsable || iss.StateHistory[0].StateStart.IsZero() ||
+		iss.Realm != RealmUntrustedValidationOnly || iss.SpecVersion != SpecVersionDraft07 {
 		t.Errorf("unexpected first issuer: %+v", iss)
 	}
 	m := list.Mirrors[0]
-	if m.Type != "MIRROR" || m.SubmissionPrefix == "" || m.BaseID == "" {
+	if m.Type != CosignerTypeMirror || m.SubmissionPrefix == "" || m.BaseID == "" {
 		t.Errorf("unexpected first mirror: %+v", m)
 	}
 
