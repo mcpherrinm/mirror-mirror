@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/mcpherrinm/mirror-mirror/config"
+	"mcpherrin.ca/mirror-mirror/config"
 )
 
 func main() {
