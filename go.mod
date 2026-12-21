@@ -1,4 +1,4 @@
-module github.com/mcpherrinm/mirror-mirror
+module mcpherrin.ca/mirror-mirror
 
 go 1.27.3
 
