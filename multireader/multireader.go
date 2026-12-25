@@ -13,6 +13,8 @@ import (
 	"filippo.io/torchwood"
 	"golang.org/x/mod/sumdb/tlog"
 	"golang.org/x/sync/errgroup"
+
+	"mcpherrin.ca/mirror-mirror/storage"
 )
 
 // maxConcurrentReads is how many tiles a ReadTiles call fetches at a time.
@@ -26,6 +28,7 @@ type MultiReader struct {
 	issuer    *Source
 	logNumber uint64
 	sources   []*Source // including the issuer
+	storage   *storage.Storage
 	log       *slog.Logger
 
 	mu     sync.Mutex           // protects the fields below
@@ -37,12 +40,13 @@ type MultiReader struct {
 var _ torchwood.TileReader = (*MultiReader)(nil)
 
 // NewMultiReader creates a MultiReader for one of the issuer's logs, which
-// reads from the issuer itself and from the mirrors.
-func NewMultiReader(issuer *Source, logNumber uint64, mirrors []*Source, logger *slog.Logger) *MultiReader {
+// reads from the issuer itself and from the mirrors. Tiles are saved to store.
+func NewMultiReader(issuer *Source, logNumber uint64, mirrors []*Source, store *storage.Storage, logger *slog.Logger) *MultiReader {
 	return &MultiReader{
 		issuer:    issuer,
 		logNumber: logNumber,
 		sources:   append([]*Source{issuer}, mirrors...),
+		storage:   store,
 		log:       logger.With("origin", issuer.logOrigin(logNumber)),
 		sizes:     make(map[*Source]int64),
 	}
@@ -172,9 +176,14 @@ func (m *MultiReader) sourcesFor(t tlog.Tile) []*Source {
 	return sources
 }
 
-// SaveTiles implements torchwood.TileReader. It's called with verified tiles.
+// SaveTiles implements torchwood.TileReader. It's called with verified tiles,
+// and writes them to storage. It panics if that fails, as there's no way to
+// return an error, and we can't do anything useful without working storage.
 func (m *MultiReader) SaveTiles(tiles []tlog.Tile, data [][]byte) {
-	// TODO: store tiles in the on-disk mirror.
+	err := m.storage.SaveTiles(m.issuer.logOrigin(m.logNumber), tiles, data)
+	if err != nil {
+		panic(fmt.Sprintf("saving tiles: %v", err))
+	}
 }
 
 // ReadEndpoint implements torchwood.TileReader. The only supported path is

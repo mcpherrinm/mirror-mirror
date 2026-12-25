@@ -16,6 +16,7 @@ import (
 	"golang.org/x/mod/sumdb/tlog"
 
 	"mcpherrin.ca/mirror-mirror/config"
+	"mcpherrin.ca/mirror-mirror/storage"
 )
 
 const (
@@ -71,7 +72,7 @@ func newTestReader(t *testing.T) (m *MultiReader, issuer, mirror *testSource) {
 	t.Helper()
 	issuer = newTestSource(t, "32473.1", config.CosignerTypeIssuer)
 	mirror = newTestSource(t, "32473.2", config.CosignerTypeMirror)
-	m = NewMultiReader(issuer.Source, 7, []*Source{mirror.Source}, slog.New(slog.DiscardHandler))
+	m = NewMultiReader(issuer.Source, 7, []*Source{mirror.Source}, storage.New(t.TempDir()), slog.New(slog.DiscardHandler))
 	return m, issuer, mirror
 }
 
