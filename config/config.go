@@ -4,6 +4,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"net/url"
 )
 
 // Config is the main mirror-mirror config file JSON
@@ -21,27 +22,54 @@ type Config struct {
 	// require it to have contact information.
 	UserAgent string
 
-	// CosignersFile is the path of a cosigner list, see CosignerList.
-	// All of its mirrors are used as sources.
+	// CosignersFile is the optional path of a cosigner list, see CosignerList.
+	// It provides the keys and URLs of issuers' logs, and mirrors.
 	CosignersFile string
 
-	// CosignerKeysFile is the path of a PEM file with the cosigners' keys.
+	// CosignerKeysFile is the path of a PEM file with the cosigners' keys. It's
+	// required if there is a CosignersFile.
 	CosignerKeysFile string
+
+	// LogListFiles are optional paths of log lists, see the loglist package. They
+	// provide the keys of logs, but not their URLs.
+	LogListFiles []string
 
 	// PollSeconds is how long to wait between checks of a log for new entries.
 	PollSeconds int
 
-	// Logs to mirror.
-	Logs []Log
+	// Mirrors are additional to those in the cosigner list.
+	Mirrors []MirrorConfig
+
+	// Logs to mirror, by origin. Each must be from an issuer in the cosigner list,
+	// or be in a log list.
+	Logs map[string]LogConfig
 }
 
-// Log identifies a log to mirror.
-type Log struct {
-	// Issuer is the BaseID of an issuer in the cosigner list.
-	Issuer string
+// MirrorConfig is a mirror that isn't in the cosigner list.
+type MirrorConfig struct {
+	// VKey is the mirror's name and public key, as a c2sp.org/signed-note
+	// verifier key.
+	VKey string
 
-	// Number is which of the issuer's logs this is.
-	Number uint64
+	// URL is the mirror's monitoring prefix.
+	URL string
+}
+
+// LogConfig is how to mirror a log. The zero value is a reasonable default.
+type LogConfig struct {
+	// URL is where the log itself is served, without a trailing /checkpoint. It
+	// overrides the one from the cosigner list. If there's neither, the log is
+	// only read from mirrors.
+	URL string
+
+	// Mirrors are the names of mirrors to read the log from, such as
+	// "oid/1.3.6.1.4.1.44947.8.1". These can be in any realm. If it's an empty
+	// list, no mirrors are used.
+	//
+	// If it's missing, all mirrors in the log's realm are tried. Realms are from
+	// the cosigner list, so mirrors that aren't in it are tried for every log, and
+	// logs that aren't in it try every mirror.
+	Mirrors []string
 }
 
 // ParseConfig parses and validates a config.json document.
@@ -62,12 +90,13 @@ func (c *Config) validate() error {
 	for _, field := range []struct{ name, value string }{
 		{"DataDir", c.DataDir},
 		{"UserAgent", c.UserAgent},
-		{"CosignersFile", c.CosignersFile},
-		{"CosignerKeysFile", c.CosignerKeysFile},
 	} {
 		if field.value == "" {
 			errs = append(errs, fmt.Errorf("%s is required", field.name))
 		}
+	}
+	if (c.CosignersFile == "") != (c.CosignerKeysFile == "") {
+		errs = append(errs, errors.New("CosignersFile and CosignerKeysFile must be used together"))
 	}
 	if c.PollSeconds <= 0 {
 		errs = append(errs, errors.New("PollSeconds must be positive"))
@@ -75,12 +104,29 @@ func (c *Config) validate() error {
 	if len(c.Logs) == 0 {
 		errs = append(errs, errors.New("Logs must have at least one log"))
 	}
-	seen := make(map[Log]bool)
-	for _, l := range c.Logs {
-		if seen[l] {
-			errs = append(errs, fmt.Errorf("log %d of issuer %q is listed twice", l.Number, l.Issuer))
+	for _, m := range c.Mirrors {
+		if err := validateURL(m.URL); err != nil {
+			errs = append(errs, fmt.Errorf("mirror %.60q: %w", m.VKey, err))
 		}
-		seen[l] = true
+	}
+	for origin, l := range c.Logs {
+		if l.URL == "" {
+			continue
+		}
+		if err := validateURL(l.URL); err != nil {
+			errs = append(errs, fmt.Errorf("log %q: %w", origin, err))
+		}
 	}
 	return errors.Join(errs...)
+}
+
+func validateURL(s string) error {
+	u, err := url.Parse(s)
+	if err != nil {
+		return err
+	}
+	if u.Scheme != "http" && u.Scheme != "https" || u.Host == "" {
+		return fmt.Errorf("invalid URL %q", s)
+	}
+	return nil
 }

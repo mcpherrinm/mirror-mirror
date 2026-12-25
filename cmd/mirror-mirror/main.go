@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"sync"
@@ -74,51 +75,43 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 }
 
 // newMirrors creates a Mirror for every log in the config. They share a Source
-// for each issuer and mirror that they read from.
+// for each mirror that they read from, and an HTTP client for each issuer.
 func newMirrors(cfg *config.Config, store *storage.Storage, janitor *storage.Janitor, logger *slog.Logger) ([]*mirror.Mirror, error) {
-	data, err := os.ReadFile(cfg.CosignersFile)
+	logs, err := cfg.ResolveLogs()
 	if err != nil {
-		return nil, fmt.Errorf("reading cosigners: %w", err)
-	}
-	cosigners, err := config.ParseCosignerList(data)
-	if err != nil {
-		return nil, fmt.Errorf("parsing cosigners: %w", err)
-	}
-	data, err = os.ReadFile(cfg.CosignerKeysFile)
-	if err != nil {
-		return nil, fmt.Errorf("reading cosigner keys: %w", err)
-	}
-	keys, err := config.ParseCosignerKeys(data)
-	if err != nil {
-		return nil, fmt.Errorf("parsing cosigner keys: %w", err)
+		return nil, err
 	}
 
-	issuers := make(map[string]*multireader.Source) // by BaseID
-	for _, issuer := range cosigners.Issuers {
-		issuers[issuer.BaseID], err = multireader.NewSource(issuer.Signer, keys, cfg.UserAgent)
-		if err != nil {
-			return nil, err
-		}
-	}
-	var sources []*multireader.Source
-	for _, m := range cosigners.Mirrors {
-		source, err := multireader.NewSource(m.Signer, keys, cfg.UserAgent)
-		if err != nil {
-			return nil, err
-		}
-		sources = append(sources, source)
-	}
-
+	mirrorSources := make(map[*config.LogMirror]*multireader.Source)
+	issuerClients := make(map[string]*http.Client) // by the issuer's name
 	var mirrors []*mirror.Mirror
-	for _, l := range cfg.Logs {
-		issuer, ok := issuers[l.Issuer]
-		if !ok {
-			return nil, fmt.Errorf("issuer %q is not in the cosigner list", l.Issuer)
+	for _, l := range logs {
+		var sources []*multireader.Source
+		if l.URL != "" {
+			issuer := l.Verifier.Name()
+			if issuerClients[issuer] == nil {
+				issuerClients[issuer] = multireader.NewHTTPClient()
+			}
+			source, err := multireader.NewLogSource(issuer, l.URL, issuerClients[issuer], cfg.UserAgent)
+			if err != nil {
+				return nil, err
+			}
+			sources = append(sources, source)
 		}
-		reader := multireader.NewMultiReader(issuer, l.Number, sources, store, logger)
+		for _, m := range l.Mirrors {
+			if mirrorSources[m] == nil {
+				mirrorSources[m], err = multireader.NewMirrorSource(m.Verifier, m.URL, multireader.NewHTTPClient(), cfg.UserAgent)
+				if err != nil {
+					return nil, err
+				}
+			}
+			sources = append(sources, mirrorSources[m])
+		}
+
+		reader := multireader.NewMultiReader(l.Origin, l.Verifier, sources, store, logger)
 		m, err := mirror.New(reader, store, janitor, logger)
 		if err != nil {
-			return nil, fmt.Errorf("log %d of issuer %s: %w", l.Number, l.Issuer, err)
+			return nil, fmt.Errorf("log %q: %w", l.Origin, err)
 		}
 		mirrors = append(mirrors, m)
 	}

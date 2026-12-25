@@ -2,7 +2,6 @@ package multireader
 
 import (
 	"context"
-	"crypto"
 	"crypto/sha256"
 	"fmt"
 	"net/http"
@@ -12,8 +11,6 @@ import (
 	"filippo.io/torchwood"
 	"golang.org/x/mod/sumdb/note"
 	"golang.org/x/mod/sumdb/tlog"
-
-	"mcpherrin.ca/mirror-mirror/config"
 )
 
 const (
@@ -24,105 +21,95 @@ const (
 	failureCooldown = time.Minute
 )
 
-// Source is an issuer or mirror that logs can be read from.
+// Source is somewhere that logs can be read from: either a mirror, or a log's own
+// URL.
 //
-// A Source usually carries many logs. It should be created once, and shared by
-// the MultiReader of each log, so that they all use its one HTTP client, and
-// all avoid it when it fails.
+// A mirror usually carries many logs. Its Source should be created once, and
+// shared by the MultiReader of each log, so that they all use its one HTTP
+// client, and all avoid it when it fails.
 type Source struct {
-	name         string
-	cosignerType config.CosignerType
-	verifier     *torchwood.CosignatureVerifier
-	fetcher      *torchwood.TileFetcher // of baseURL, so paths start with a logPath
+	name     string
+	cosigner note.Verifier          // of a mirror; nil for a log's own URL
+	fetcher  *torchwood.TileFetcher // paths start with a logPath
 
 	mu          sync.Mutex // protects the fields below
 	failedUntil time.Time
 }
 
-// Trust Anchor IDs are OIDs relative to this
-const privateEnterpriseNumbers = "oid/1.3.6.1.4.1."
+// NewHTTPClient creates a client for use by one or more sources.
+func NewHTTPClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConnsPerHost = transport.MaxIdleConns
+	return &http.Client{Transport: transport, Timeout: 10 * time.Second}
+}
 
-// NewSource creates a source for an issuer or mirror.
-// Its key should be one of the entries in keys.
+// NewMirrorSource creates a source for a mirror, given its monitoring prefix.
+// Checkpoints are only accepted from it if they have the mirror's cosignature.
 //
 // The userAgent is sent with every request, and is required. Mirror operators
 // have requirements for what it contains, so that they can identify clients.
-func NewSource(signer config.Signer, keys map[string]crypto.PublicKey, userAgent string) (*Source, error) {
-	key, ok := keys[signer.KeySHA256]
-	if !ok {
-		return nil, fmt.Errorf("no key %s for cosigner %s", signer.KeySHA256, signer.BaseID)
-	}
-
-	name := privateEnterpriseNumbers + signer.BaseID
-	verifier, err := torchwood.NewCosignatureVerifierFromKey(name, key)
+func NewMirrorSource(cosigner note.Verifier, url string, client *http.Client, userAgent string) (*Source, error) {
+	s, err := newSource(cosigner.Name(), url, client, userAgent)
 	if err != nil {
-		return nil, fmt.Errorf("creating verifier for %s: %w", name, err)
+		return nil, err
 	}
+	s.cosigner = cosigner
+	return s, nil
+}
 
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.MaxIdleConnsPerHost = transport.MaxIdleConns
+// NewLogSource creates a source for a single log's own URL. An issuer's logs
+// should share a client. The name is only used for logging.
+func NewLogSource(name, url string, client *http.Client, userAgent string) (*Source, error) {
+	return newSource(name, url, client, userAgent)
+}
 
-	fetcher, err := torchwood.NewTileFetcher(signer.BaseURL,
-		torchwood.WithHTTPClient(&http.Client{Transport: transport, Timeout: 10 * time.Second}),
-		torchwood.WithUserAgent(userAgent))
+func newSource(name, url string, client *http.Client, userAgent string) (*Source, error) {
+	fetcher, err := torchwood.NewTileFetcher(url,
+		torchwood.WithHTTPClient(client), torchwood.WithUserAgent(userAgent))
 	if err != nil {
 		return nil, fmt.Errorf("creating fetcher for %s: %w", name, err)
 	}
-
-	return &Source{
-		name:         name,
-		cosignerType: signer.Type,
-		verifier:     verifier,
-		fetcher:      fetcher,
-	}, nil
+	return &Source{name: name, fetcher: fetcher}, nil
 }
 
-// logOrigin is the origin of one of an issuer's logs.
-func (s *Source) logOrigin(logNumber uint64) string {
-	return fmt.Sprintf("%s.0.%d", s.name, logNumber)
-}
-
-// logPath is where this source serves one of the issuer's logs, relative to its
-// base URL.
-func (s *Source) logPath(issuer *Source, logNumber uint64) string {
-	if s.cosignerType == config.CosignerTypeMirror {
-		// Mirrors have an extra URL segment for the origin hash
-		return fmt.Sprintf("%x", sha256.Sum256([]byte(issuer.logOrigin(logNumber))))
+// logPath is the prefix of the log's paths, relative to the source's URL.
+func (s *Source) logPath(origin string) string {
+	if s.cosigner == nil {
+		return "" // the URL is already the log's
 	}
-	return fmt.Sprintf("%d", logNumber)
+	return fmt.Sprintf("%x/", sha256.Sum256([]byte(origin)))
 }
 
 // policy is what a checkpoint of the log must satisfy when read from this
-// source. The issuer must always have signed it, and a mirror must also have
+// source. The log must always have signed it, and a mirror must also have
 // cosigned it, which is its statement that it has all the log's contents.
-func (s *Source) policy(issuer *Source, logNumber uint64) torchwood.Policy {
+func (s *Source) policy(origin string, log note.Verifier) torchwood.Policy {
 	policies := []torchwood.Policy{
-		torchwood.OriginPolicy(issuer.logOrigin(logNumber)),
-		torchwood.SingleVerifierPolicy(issuer.verifier),
+		torchwood.OriginPolicy(origin),
+		torchwood.SingleVerifierPolicy(log),
 	}
-	if s.cosignerType == config.CosignerTypeMirror {
-		policies = append(policies, torchwood.SingleVerifierPolicy(s.verifier))
+	if s.cosigner != nil {
+		policies = append(policies, torchwood.SingleVerifierPolicy(s.cosigner))
 	}
 	return torchwood.ThresholdPolicy(len(policies), policies...)
 }
 
-// readCheckpoint fetches and verifies this source's checkpoint of one of the
-// issuer's logs. It also returns the signed checkpoint, with every signature but
-// the issuer's removed.
-func (s *Source) readCheckpoint(ctx context.Context, issuer *Source, logNumber uint64) (torchwood.Checkpoint, []byte, error) {
+// readCheckpoint fetches and verifies this source's checkpoint of a log. It also
+// returns the signed checkpoint, with every signature but the log's removed.
+func (s *Source) readCheckpoint(ctx context.Context, origin string, log note.Verifier) (torchwood.Checkpoint, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
-	data, err := s.fetcher.ReadEndpoint(ctx, s.logPath(issuer, logNumber)+"/checkpoint")
+	data, err := s.fetcher.ReadEndpoint(ctx, s.logPath(origin)+"checkpoint")
 	if err != nil {
 		return torchwood.Checkpoint{}, nil, fmt.Errorf("fetching checkpoint: %w", err)
 	}
-	c, n, err := torchwood.VerifyCheckpoint(data, s.policy(issuer, logNumber))
+	c, n, err := torchwood.VerifyCheckpoint(data, s.policy(origin, log))
 	if err != nil {
 		return torchwood.Checkpoint{}, nil, fmt.Errorf("verifying checkpoint: %w", err)
 	}
 	stripped := &note.Note{Text: n.Text}
 	for _, sig := range n.Sigs {
-		if sig.Name == issuer.verifier.Name() && sig.Hash == issuer.verifier.KeyHash() {
+		if sig.Name == log.Name() && sig.Hash == log.KeyHash() {
 			stripped.Sigs = append(stripped.Sigs, sig)
 		}
 	}
@@ -134,13 +121,13 @@ func (s *Source) readCheckpoint(ctx context.Context, issuer *Source, logNumber u
 	return c, signed, nil
 }
 
-// readTile reads a tile of one of the issuer's logs. It should only be called
-// for tiles that this source's checkpoint includes, as failing to read a full
-// tile marks the source as unhealthy.
-func (s *Source) readTile(ctx context.Context, issuer *Source, logNumber uint64, t tlog.Tile) ([]byte, error) {
+// readTile reads a tile of a log. It should only be called for tiles that this
+// source's checkpoint includes, as failing to read a full tile marks the source as
+// unhealthy.
+func (s *Source) readTile(ctx context.Context, origin string, t tlog.Tile) ([]byte, error) {
 	readCtx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
-	data, err := s.fetcher.ReadEndpoint(readCtx, s.logPath(issuer, logNumber)+"/"+torchwood.TilePath(t))
+	data, err := s.fetcher.ReadEndpoint(readCtx, s.logPath(origin)+torchwood.TilePath(t))
 	if err != nil {
 		// Sources may delete partial tiles once they have the full one, so not
 		// having one doesn't mean that anything is wrong.

@@ -2,7 +2,6 @@ package multireader
 
 import (
 	"context"
-	"crypto"
 	"crypto/mldsa"
 	"log/slog"
 	"net/http"
@@ -15,7 +14,6 @@ import (
 	"golang.org/x/mod/sumdb/note"
 	"golang.org/x/mod/sumdb/tlog"
 
-	"mcpherrin.ca/mirror-mirror/config"
 	"mcpherrin.ca/mirror-mirror/storage"
 )
 
@@ -31,17 +29,17 @@ const (
 // testSource is a Source with a server for its files, which are keyed by path.
 type testSource struct {
 	*Source
-	signer note.Signer
+	signer *torchwood.CosignatureSigner
 	files  map[string][]byte
 }
 
-func newTestSource(t *testing.T, id string, kind config.CosignerType) *testSource {
+func newTestSource(t *testing.T, name string, mirror bool) *testSource {
 	t.Helper()
 	key, err := mldsa.GenerateKey(mldsa.MLDSA44())
 	if err != nil {
 		t.Fatal(err)
 	}
-	signer, err := torchwood.NewCosignatureSigner(privateEnterpriseNumbers+id, key)
+	signer, err := torchwood.NewCosignatureSigner(name, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,9 +56,11 @@ func newTestSource(t *testing.T, id string, kind config.CosignerType) *testSourc
 		w.Write(data)
 	}))
 	t.Cleanup(srv.Close)
-	ts.Source, err = NewSource(config.Signer{
-		BaseID: id, BaseURL: srv.URL + "/base", Type: kind, KeySHA256: "key",
-	}, map[string]crypto.PublicKey{"key": key.Public()}, testUserAgent)
+	if mirror {
+		ts.Source, err = NewMirrorSource(signer.Verifier(), srv.URL+"/base", NewHTTPClient(), testUserAgent)
+	} else {
+		ts.Source, err = NewLogSource(signer.Name(), srv.URL+"/base/7", NewHTTPClient(), testUserAgent)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,9 +70,9 @@ func newTestSource(t *testing.T, id string, kind config.CosignerType) *testSourc
 // newTestReader returns a reader of testOrigin, and its issuer and one mirror.
 func newTestReader(t *testing.T) (m *MultiReader, issuer, mirror *testSource) {
 	t.Helper()
-	issuer = newTestSource(t, "32473.1", config.CosignerTypeIssuer)
-	mirror = newTestSource(t, "32473.2", config.CosignerTypeMirror)
-	m = NewMultiReader(issuer.Source, 7, []*Source{mirror.Source}, storage.New(t.TempDir()), slog.New(slog.DiscardHandler))
+	issuer = newTestSource(t, "oid/1.3.6.1.4.1.32473.1", false)
+	mirror = newTestSource(t, "oid/1.3.6.1.4.1.32473.2", true)
+	m = NewMultiReader(testOrigin, issuer.signer.Verifier(), []*Source{issuer.Source, mirror.Source}, storage.New(t.TempDir()), slog.New(slog.DiscardHandler))
 	return m, issuer, mirror
 }
 
@@ -116,7 +116,7 @@ func TestCheckpointSignatures(t *testing.T) {
 	if c.N != 20 {
 		t.Errorf("got size %d, want 20", c.N)
 	}
-	n, err := note.Open(signed, note.VerifierList(issuer.verifier))
+	n, err := note.Open(signed, note.VerifierList(issuer.signer.Verifier()))
 	if err != nil {
 		t.Fatal(err)
 	}

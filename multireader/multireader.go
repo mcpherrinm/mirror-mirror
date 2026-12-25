@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"filippo.io/torchwood"
+	"golang.org/x/mod/sumdb/note"
 	"golang.org/x/mod/sumdb/tlog"
 	"golang.org/x/sync/errgroup"
 
@@ -26,11 +27,11 @@ const maxConcurrentReads = 32
 // It handles load-balancing traffic its input sources.
 // It stores the resulting tiles into the on-disk mirror for serving.
 type MultiReader struct {
-	issuer    *Source
-	logNumber uint64
-	sources   []*Source // including the issuer
-	storage   *storage.Storage
-	log       *slog.Logger
+	origin   string
+	verifier note.Verifier // of the log's signatures
+	sources  []*Source
+	storage  *storage.Storage
+	log      *slog.Logger
 
 	mu     sync.Mutex           // protects the fields below
 	sizes  map[*Source]int64    // of each source's last verified checkpoint
@@ -40,22 +41,22 @@ type MultiReader struct {
 
 var _ torchwood.TileReader = (*MultiReader)(nil)
 
-// NewMultiReader creates a MultiReader for one of the issuer's logs, which
-// reads from the issuer itself and from the mirrors. Tiles are saved to store.
-func NewMultiReader(issuer *Source, logNumber uint64, mirrors []*Source, store *storage.Storage, logger *slog.Logger) *MultiReader {
+// NewMultiReader creates a MultiReader for the log with the given origin, whose
+// checkpoints are signed by verifier. Tiles are saved to store.
+func NewMultiReader(origin string, verifier note.Verifier, sources []*Source, store *storage.Storage, logger *slog.Logger) *MultiReader {
 	return &MultiReader{
-		issuer:    issuer,
-		logNumber: logNumber,
-		sources:   append([]*Source{issuer}, mirrors...),
-		storage:   store,
-		log:       logger.With("origin", issuer.logOrigin(logNumber)),
-		sizes:     make(map[*Source]int64),
+		origin:   origin,
+		verifier: verifier,
+		sources:  sources,
+		storage:  store,
+		log:      logger.With("origin", origin),
+		sizes:    make(map[*Source]int64),
 	}
 }
 
 // Origin is the origin of the log that this reads.
 func (m *MultiReader) Origin() string {
-	return m.issuer.logOrigin(m.logNumber)
+	return m.origin
 }
 
 // Checkpoint fetches and verifies the checkpoint from every source, and returns
@@ -72,7 +73,7 @@ func (m *MultiReader) Checkpoint(ctx context.Context) (torchwood.Checkpoint, []b
 	var wg sync.WaitGroup
 	for i, s := range m.sources {
 		wg.Go(func() {
-			checkpoints[i], signed[i], errs[i] = s.readCheckpoint(ctx, m.issuer, m.logNumber)
+			checkpoints[i], signed[i], errs[i] = s.readCheckpoint(ctx, m.origin, m.verifier)
 		})
 	}
 	wg.Wait()
@@ -150,7 +151,7 @@ func (m *MultiReader) readTile(ctx context.Context, t tlog.Tile) ([]byte, error)
 	}
 	var errs []error
 	for _, s := range sources {
-		data, err := s.readTile(ctx, m.issuer, m.logNumber, t)
+		data, err := s.readTile(ctx, m.origin, t)
 		if err == nil {
 			return data, nil
 		}

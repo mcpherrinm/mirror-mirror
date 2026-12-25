@@ -3,7 +3,6 @@ package mirror
 import (
 	"bytes"
 	"context"
-	"crypto"
 	"crypto/mldsa"
 	"errors"
 	"fmt"
@@ -21,7 +20,6 @@ import (
 	"golang.org/x/mod/sumdb/note"
 	"golang.org/x/mod/sumdb/tlog"
 
-	"mcpherrin.ca/mirror-mirror/config"
 	"mcpherrin.ca/mirror-mirror/multireader"
 	"mcpherrin.ca/mirror-mirror/storage"
 )
@@ -35,7 +33,7 @@ const (
 // testLog is an issuer log that can grow, and a directory to mirror it to.
 type testLog struct {
 	source *multireader.Source
-	signer note.Signer
+	signer *torchwood.CosignatureSigner
 	dir    string
 
 	mu    sync.Mutex        // held by requests, which can outlast a failed Sync
@@ -70,9 +68,7 @@ func newTestLog(t *testing.T) *testLog {
 		w.Write(data)
 	}))
 	t.Cleanup(srv.Close)
-	l.source, err = multireader.NewSource(config.Signer{
-		BaseID: "32473.1", BaseURL: srv.URL, Type: config.CosignerTypeIssuer, KeySHA256: "key",
-	}, map[string]crypto.PublicKey{"key": key.Public()}, "mirror-mirror-test")
+	l.source, err = multireader.NewLogSource("issuer", srv.URL+"/7", multireader.NewHTTPClient(), "mirror-mirror-test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +138,7 @@ func (l *testLog) restart(t *testing.T) *Mirror {
 	ctx, cancel := context.WithCancel(context.Background())
 	wg.Go(func() { janitor.Run(ctx) })
 	t.Cleanup(func() { cancel(); wg.Wait() })
-	m, err := New(multireader.NewMultiReader(l.source, 7, nil, store, logger), store, janitor, logger)
+	m, err := New(multireader.NewMultiReader(testOrigin, l.signer.Verifier(), []*multireader.Source{l.source}, store, logger), store, janitor, logger)
 	if err != nil {
 		t.Fatal(err)
 	}
