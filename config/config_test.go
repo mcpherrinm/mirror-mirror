@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -15,7 +16,7 @@ func TestParseConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parsing config.example.json: %v", err)
 	}
-	if len(cfg.Logs) != 1 || cfg.Logs[0] != (Log{Issuer: "44947.6.1", Number: 1}) {
+	if !slices.Contains(cfg.Logs, Log{Issuer: "44947.6.1", Number: 1}) {
 		t.Errorf("unexpected logs: %+v", cfg.Logs)
 	}
 

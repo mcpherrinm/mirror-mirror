@@ -16,11 +16,11 @@ func TestParseCosigners(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseCosignerList: %v", err)
 	}
-	if list.Version != "9.0.0" {
-		t.Errorf("Version = %q, want 9.0.0", list.Version)
+	if list.Version != "10.0.6" {
+		t.Errorf("Version = %q, want 10.0.6", list.Version)
 	}
-	if len(list.Operators) != 8 || len(list.Issuers) != 13 || len(list.Mirrors) != 8 {
-		t.Errorf("got %d operators, %d issuers, %d mirrors; want 8, 13, 8",
+	if len(list.Operators) != 9 || len(list.Issuers) != 14 || len(list.Mirrors) != 9 {
+		t.Errorf("got %d operators, %d issuers, %d mirrors; want 9, 14, 9",
 			len(list.Operators), len(list.Issuers), len(list.Mirrors))
 	}
 	iss := list.Issuers[0]

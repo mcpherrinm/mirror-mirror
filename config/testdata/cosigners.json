@@ -1,6 +1,6 @@
 {
-  "timestamp": "2026-12-18T13:42:34Z",
-  "version": "9.0.0",
+  "timestamp": "2026-12-24T13:43:29Z",
+  "version": "10.0.6",
   "operators": [
     {
       "name": "mtcs.dev Test CA Operator",
@@ -49,6 +49,12 @@
       "name": "Internet Security Research Group",
       "email": [
         "ccadb@letsencrypt.org"
+      ]
+    },
+    {
+      "name": "Cloudflare Trust Services",
+      "email": [
+        "ca-ops@cloudflare.com"
       ]
     }
   ],
@@ -351,6 +357,29 @@
       "key_sha256": "8e494cd1f5b048d4c3ec459f1dafadec2e367f9b3ce56050490dd687f5b4d161",
       "min_log_number": 1,
       "spec_version": "DRAFT07"
+    },
+    {
+      "friendly_name": "Cloudflare Test CA 1",
+      "base_id": "44363.52.1",
+      "state_history": [
+        {
+          "state": "USABLE",
+          "state_start": "2026-12-18T19:00:00Z"
+        }
+      ],
+      "operator_history": [
+        {
+          "name": "Cloudflare Trust Services",
+          "operator_start": "2026-12-18T19:00:00Z"
+        }
+      ],
+      "base_url": "https://mtc-stg-log.cfpki.com/44363.52.1",
+      "type": "ISSUER",
+      "realm": "UNTRUSTED_VALIDATION_ONLY",
+      "max_cert_lifetime_seconds": 604800,
+      "key_sha256": "0ccfdf1b56778bf8680c29a9412c3a2d4dd6592102bd12dba6105bc212044da2",
+      "min_log_number": 1,
+      "spec_version": "DRAFT07"
     }
   ],
   "mirrors": [
@@ -521,6 +550,27 @@
       "type": "MIRROR",
       "realm": "UNTRUSTED_VALIDATION_ONLY",
       "key_sha256": "8be00a564a261c987da74bd93a4941d833508adad8d8bb0f8c7015d0653c755e"
+    },
+    {
+      "friendly_name": "Cloudflare Test Mirror 1",
+      "base_id": "44363.50.2",
+      "state_history": [
+        {
+          "state": "USABLE",
+          "state_start": "2026-12-18T19:00:00Z"
+        }
+      ],
+      "operator_history": [
+        {
+          "name": "Cloudflare Trust Services",
+          "operator_start": "2026-12-18T19:00:00Z"
+        }
+      ],
+      "base_url": "https://assets-staging.tlog-mirror.cloudflare.com",
+      "submission_prefix": "https://staging.tlog-mirror.cloudflare.com",
+      "type": "MIRROR",
+      "realm": "UNTRUSTED_VALIDATION_ONLY",
+      "key_sha256": "809f055d915d99c4b014754737d95e5f7af77e752542a0d8acacc4891ed48c51"
     }
   ]
 }
