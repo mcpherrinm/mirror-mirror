@@ -1,0 +1,133 @@
+// Package mirror keeps a copy of a log on disk up to date.
+package mirror
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"time"
+
+	"filippo.io/torchwood"
+	"golang.org/x/mod/sumdb/tlog"
+
+	"mcpherrin.ca/mirror-mirror/multireader"
+	"mcpherrin.ca/mirror-mirror/storage"
+)
+
+// Mirror keeps the stored copy of a single log up to date.
+type Mirror struct {
+	reader  *multireader.MultiReader
+	client  *torchwood.Client
+	storage *storage.Storage
+	log     *slog.Logger
+
+	latest torchwood.Checkpoint // in storage; zero if none
+}
+
+// New creates a Mirror of the reader's log, continuing from the checkpoint in
+// store if it has one. The reader must save its tiles to the same store.
+func New(reader *multireader.MultiReader, store *storage.Storage, logger *slog.Logger) (*Mirror, error) {
+	client, err := torchwood.NewClient(reader)
+	if err != nil {
+		return nil, fmt.Errorf("creating client: %w", err)
+	}
+	latest, err := store.ReadCheckpoint(reader.Origin())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("reading stored checkpoint: %w", err)
+	}
+	return &Mirror{
+		reader:  reader,
+		client:  client,
+		storage: store,
+		log:     logger.With("origin", reader.Origin()),
+		latest:  latest,
+	}, nil
+}
+
+// Run the mirror, syncing every interval, until ctx is cancelled.
+func (m *Mirror) Run(ctx context.Context, interval time.Duration) {
+	for {
+		err := m.Sync(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			m.log.ErrorContext(ctx, "sync failed", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(interval):
+		}
+	}
+}
+
+// Sync fetches the latest checkpoint, and stores everything in it that isn't
+// already stored, followed by the checkpoint itself. It must not be called
+// concurrently.
+//
+// If it fails, the stored checkpoint is unchanged. Tiles that were already saved
+// don't need to be downloaded again by the next Sync.
+func (m *Mirror) Sync(ctx context.Context) error {
+	c, signed, err := m.reader.Checkpoint(ctx)
+	if err != nil {
+		return err
+	}
+	if m.latest.Origin != "" {
+		if c.N < m.latest.N {
+			// Expected if we restart while our sources are behind.
+			m.log.InfoContext(ctx, "sources are behind storage", "size", c.N, "stored", m.latest.N)
+			return nil
+		}
+		if err := m.checkConsistency(ctx, c.Tree); err != nil {
+			return fmt.Errorf("checkpoint of size %d is not consistent with stored size %d: %w", c.N, m.latest.N, err)
+		}
+		if c.N == m.latest.N {
+			return nil
+		}
+	}
+
+	m.log.InfoContext(ctx, "syncing", "from", m.latest.N, "to", c.N)
+	start := time.Now()
+	next := m.latest.N
+	// The client verifies the entries, and saves the tiles using the reader.
+	for i := range m.client.AllEntries(ctx, c.Tree, next) {
+		next = i + 1
+	}
+	if err := m.client.Err(); err != nil {
+		return fmt.Errorf("reading entries from %d: %w", next, err)
+	}
+	if next != c.N {
+		// The client doesn't always set an error if the context is cancelled.
+		return errors.Join(fmt.Errorf("read entries up to %d of %d", next, c.N), ctx.Err())
+	}
+
+	if err := m.storage.SaveCheckpoint(c.Origin, signed); err != nil {
+		// As with tiles, we can't do anything useful without working storage.
+		panic(fmt.Sprintf("saving checkpoint: %v", err))
+	}
+	m.latest = c
+	m.log.InfoContext(ctx, "synced", "size", c.N, "duration", time.Since(start))
+	return nil
+}
+
+// checkConsistency checks that tree is the stored one with entries appended.
+func (m *Mirror) checkConsistency(ctx context.Context, tree tlog.Tree) error {
+	if tree.N == m.latest.N {
+		if tree.Hash != m.latest.Hash {
+			return errors.New("same size but different hashes")
+		}
+		return nil
+	}
+	if m.latest.N == 0 {
+		return nil
+	}
+	reader := torchwood.TileHashReaderWithContext(ctx, tree, m.reader)
+	proof, err := tlog.ProveTree(tree.N, m.latest.N, reader)
+	if err != nil {
+		return fmt.Errorf("creating proof: %w", err)
+	}
+	return tlog.CheckTree(proof, tree.N, tree.Hash, m.latest.N, m.latest.Hash)
+}
