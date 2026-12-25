@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"math/rand/v2"
 	"slices"
@@ -50,6 +51,11 @@ func NewMultiReader(issuer *Source, logNumber uint64, mirrors []*Source, store *
 		log:       logger.With("origin", issuer.logOrigin(logNumber)),
 		sizes:     make(map[*Source]int64),
 	}
+}
+
+// Origin is the origin of the log that this reads.
+func (m *MultiReader) Origin() string {
+	return m.issuer.logOrigin(m.logNumber)
 }
 
 // Checkpoint fetches and verifies the checkpoint from every source, and returns
@@ -105,8 +111,9 @@ func (m *MultiReader) Checkpoint(ctx context.Context) (torchwood.Checkpoint, []b
 	return m.latest, slices.Clone(m.signed), nil
 }
 
-// ReadTiles implements torchwood.TileReader. Each tile is read from a random
-// source that should have it, moving on to the others if that fails.
+// ReadTiles implements torchwood.TileReader. Tiles that have been saved are read
+// from storage. Others are read from a random source that should have them,
+// moving on to the others if that fails.
 //
 // Only tiles included in a source's last checkpoint are read from it, so
 // Checkpoint must be called first.
@@ -128,6 +135,15 @@ func (m *MultiReader) ReadTiles(ctx context.Context, tiles []tlog.Tile) ([][]byt
 }
 
 func (m *MultiReader) readTile(ctx context.Context, t tlog.Tile) ([]byte, error) {
+	data, err := m.storage.ReadTile(m.Origin(), t)
+	if err == nil {
+		return data, nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		// As with SaveTiles, we can't do anything useful without storage.
+		panic(fmt.Sprintf("reading stored tile: %v", err))
+	}
+
 	sources := m.sourcesFor(t)
 	if len(sources) == 0 {
 		return nil, fmt.Errorf("no source has a checkpoint that includes tile %s", torchwood.TilePath(t))
@@ -180,7 +196,7 @@ func (m *MultiReader) sourcesFor(t tlog.Tile) []*Source {
 // and writes them to storage. It panics if that fails, as there's no way to
 // return an error, and we can't do anything useful without working storage.
 func (m *MultiReader) SaveTiles(tiles []tlog.Tile, data [][]byte) {
-	err := m.storage.SaveTiles(m.issuer.logOrigin(m.logNumber), tiles, data)
+	err := m.storage.SaveTiles(m.Origin(), tiles, data)
 	if err != nil {
 		panic(fmt.Sprintf("saving tiles: %v", err))
 	}

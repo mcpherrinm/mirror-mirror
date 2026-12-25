@@ -3,6 +3,7 @@
 package storage
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 
 	"filippo.io/torchwood"
+	"golang.org/x/mod/sumdb/note"
 	"golang.org/x/mod/sumdb/tlog"
 	"golang.org/x/sync/errgroup"
 )
@@ -35,10 +37,20 @@ func (s *Storage) SaveTiles(origin string, tiles []tlog.Tile, data [][]byte) err
 	group.SetLimit(maxConcurrentWrites)
 	for i, t := range tiles {
 		group.Go(func() error {
-			return writeFile(s.path(origin, torchwood.TilePath(t)), data[i])
+			path := s.path(origin, torchwood.TilePath(t))
+			if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data[i]) {
+				return nil // writing is much slower than reading
+			}
+			return writeFile(path, data[i])
 		})
 	}
 	return group.Wait()
+}
+
+// ReadTile reads a tile of the log with the given origin. The error matches
+// fs.ErrNotExist if it hasn't been saved.
+func (s *Storage) ReadTile(origin string, t tlog.Tile) ([]byte, error) {
+	return os.ReadFile(s.path(origin, torchwood.TilePath(t)))
 }
 
 // SaveCheckpoint writes the signed checkpoint of the log with the given origin,
@@ -46,6 +58,30 @@ func (s *Storage) SaveTiles(origin string, tiles []tlog.Tile, data [][]byte) err
 // as this is what tells readers that they're available.
 func (s *Storage) SaveCheckpoint(origin string, signed []byte) error {
 	return writeFile(s.path(origin, "checkpoint"), signed)
+}
+
+// ReadCheckpoint reads the checkpoint of the log with the given origin. The
+// error matches fs.ErrNotExist if there isn't one. Signatures aren't verified,
+// as that should be done before saving it.
+func (s *Storage) ReadCheckpoint(origin string) (torchwood.Checkpoint, error) {
+	signed, err := os.ReadFile(s.path(origin, "checkpoint"))
+	if err != nil {
+		return torchwood.Checkpoint{}, err
+	}
+	// With no verifiers, a well-formed note always gives this error.
+	_, err = note.Open(signed, note.VerifierList())
+	unverified, ok := errors.AsType[*note.UnverifiedNoteError](err)
+	if !ok {
+		return torchwood.Checkpoint{}, fmt.Errorf("parsing checkpoint: %w", err)
+	}
+	c, err := torchwood.ParseCheckpoint(unverified.Note.Text)
+	if err != nil {
+		return torchwood.Checkpoint{}, err
+	}
+	if c.Origin != origin {
+		return torchwood.Checkpoint{}, fmt.Errorf("checkpoint has origin %q, want %q", c.Origin, origin)
+	}
+	return c, nil
 }
 
 // path is where a file is stored, given its URL path relative to the log's.
