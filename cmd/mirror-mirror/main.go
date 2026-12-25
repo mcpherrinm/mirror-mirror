@@ -58,11 +58,14 @@ func main() {
 
 // run mirrors every log in the config until the context is cancelled.
 func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
-	mirrors, err := newMirrors(cfg, logger)
+	store := storage.New(cfg.DataDir)
+	janitor := storage.NewJanitor(store, logger)
+	mirrors, err := newMirrors(cfg, store, janitor, logger)
 	if err != nil {
 		return err
 	}
 	var wg sync.WaitGroup
+	wg.Go(func() { janitor.Run(ctx) })
 	for _, m := range mirrors {
 		wg.Go(func() { m.Run(ctx, time.Duration(cfg.PollSeconds)*time.Second) })
 	}
@@ -72,7 +75,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 
 // newMirrors creates a Mirror for every log in the config. They share a Source
 // for each issuer and mirror that they read from.
-func newMirrors(cfg *config.Config, logger *slog.Logger) ([]*mirror.Mirror, error) {
+func newMirrors(cfg *config.Config, store *storage.Storage, janitor *storage.Janitor, logger *slog.Logger) ([]*mirror.Mirror, error) {
 	data, err := os.ReadFile(cfg.CosignersFile)
 	if err != nil {
 		return nil, fmt.Errorf("reading cosigners: %w", err)
@@ -106,7 +109,6 @@ func newMirrors(cfg *config.Config, logger *slog.Logger) ([]*mirror.Mirror, erro
 		sources = append(sources, source)
 	}
 
-	store := storage.New(cfg.DataDir)
 	var mirrors []*mirror.Mirror
 	for _, l := range cfg.Logs {
 		issuer, ok := issuers[l.Issuer]
@@ -114,7 +116,7 @@ func newMirrors(cfg *config.Config, logger *slog.Logger) ([]*mirror.Mirror, erro
 			return nil, fmt.Errorf("issuer %q is not in the cosigner list", l.Issuer)
 		}
 		reader := multireader.NewMultiReader(issuer, l.Number, sources, store, logger)
-		m, err := mirror.New(reader, store, logger)
+		m, err := mirror.New(reader, store, janitor, logger)
 		if err != nil {
 			return nil, fmt.Errorf("log %d of issuer %s: %w", l.Number, l.Issuer, err)
 		}

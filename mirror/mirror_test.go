@@ -125,7 +125,7 @@ func (l *testLog) grow(t *testing.T, size int64, content string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := torchwood.Checkpoint{Origin: testOrigin, Tree: tlog.Tree{N: size, Hash: hash}}
+	c := torchwood.Checkpoint{Origin: testOrigin, N: size, Hash: hash}
 	l.files["checkpoint"], err = note.Sign(&note.Note{Text: c.String()}, l.signer)
 	if err != nil {
 		t.Fatal(err)
@@ -137,7 +137,12 @@ func (l *testLog) restart(t *testing.T) *Mirror {
 	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
 	store := storage.New(l.dir)
-	m, err := New(multireader.NewMultiReader(l.source, 7, nil, store, logger), store, logger)
+	janitor := storage.NewJanitor(store, logger)
+	var wg sync.WaitGroup
+	ctx, cancel := context.WithCancel(context.Background())
+	wg.Go(func() { janitor.Run(ctx) })
+	t.Cleanup(func() { cancel(); wg.Wait() })
+	m, err := New(multireader.NewMultiReader(l.source, 7, nil, store, logger), store, janitor, logger)
 	if err != nil {
 		t.Fatal(err)
 	}

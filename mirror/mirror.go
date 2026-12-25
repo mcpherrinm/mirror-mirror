@@ -21,6 +21,7 @@ type Mirror struct {
 	reader  *multireader.MultiReader
 	client  *torchwood.Client
 	storage *storage.Storage
+	janitor *storage.Janitor
 	log     *slog.Logger
 
 	latest torchwood.Checkpoint // in storage; zero if none
@@ -28,7 +29,7 @@ type Mirror struct {
 
 // New creates a Mirror of the reader's log, continuing from the checkpoint in
 // store if it has one. The reader must save its tiles to the same store.
-func New(reader *multireader.MultiReader, store *storage.Storage, logger *slog.Logger) (*Mirror, error) {
+func New(reader *multireader.MultiReader, store *storage.Storage, janitor *storage.Janitor, logger *slog.Logger) (*Mirror, error) {
 	client, err := torchwood.NewClient(reader)
 	if err != nil {
 		return nil, fmt.Errorf("creating client: %w", err)
@@ -41,6 +42,7 @@ func New(reader *multireader.MultiReader, store *storage.Storage, logger *slog.L
 		reader:  reader,
 		client:  client,
 		storage: store,
+		janitor: janitor,
 		log:     logger.With("origin", reader.Origin()),
 		latest:  latest,
 	}, nil
@@ -48,6 +50,8 @@ func New(reader *multireader.MultiReader, store *storage.Storage, logger *slog.L
 
 // Run the mirror, syncing every interval, until ctx is cancelled.
 func (m *Mirror) Run(ctx context.Context, interval time.Duration) {
+	// Clean up anything that was still queued when we last stopped.
+	m.janitor.Grown(ctx, m.reader.Origin(), 0, m.latest.N)
 	for {
 		err := m.Sync(ctx)
 		if ctx.Err() != nil {
@@ -108,6 +112,8 @@ func (m *Mirror) Sync(ctx context.Context) error {
 		// As with tiles, we can't do anything useful without working storage.
 		panic(fmt.Sprintf("saving checkpoint: %v", err))
 	}
+	// Now that a new checkpoint is persisted, clean up any old partial tiles
+	m.janitor.Grown(ctx, c.Origin, m.latest.N, c.N)
 	m.latest = c
 	m.log.InfoContext(ctx, "synced", "size", c.N, "duration", time.Since(start))
 	return nil
