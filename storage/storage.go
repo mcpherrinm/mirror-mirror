@@ -60,11 +60,17 @@ func (s *Storage) SaveCheckpoint(origin string, signed []byte) error {
 	return writeFile(s.path(origin, "checkpoint"), signed)
 }
 
+// ReadSignedCheckpoint reads the checkpoint of the log with the given origin, as
+// it was saved. The error matches fs.ErrNotExist if there isn't one.
+func (s *Storage) ReadSignedCheckpoint(origin string) ([]byte, error) {
+	return os.ReadFile(s.path(origin, "checkpoint"))
+}
+
 // ReadCheckpoint reads the checkpoint of the log with the given origin. The
 // error matches fs.ErrNotExist if there isn't one. Signatures aren't verified,
 // as that should be done before saving it.
 func (s *Storage) ReadCheckpoint(origin string) (torchwood.Checkpoint, error) {
-	signed, err := os.ReadFile(s.path(origin, "checkpoint"))
+	signed, err := s.ReadSignedCheckpoint(origin)
 	if err != nil {
 		return torchwood.Checkpoint{}, err
 	}

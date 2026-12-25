@@ -1,5 +1,6 @@
 {
   "DataDir": "data",
+  "ListenAddr": "localhost:8080",
   "UserAgent": "mirror-mirror (put your contact info here, perhaps operator@example.com)",
   "CosignersFile": "config/testdata/cosigners.json",
   "CosignerKeysFile": "config/testdata/cosigners.pem",

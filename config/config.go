@@ -12,7 +12,8 @@ type Config struct {
 	// DataDir is the root of where all mirror-mirror content is stored
 	DataDir string
 
-	// ListenAddr that mirror-mirror serves its content
+	// ListenAddr that mirror-mirror serves its content on, over HTTP. It isn't
+	// served if this is empty.
 	ListenAddr string
 
 	// DebugAddr serves internal debug data, including metrics and debug.
