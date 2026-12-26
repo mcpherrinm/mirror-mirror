@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -22,19 +21,10 @@ import (
 )
 
 func main() {
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	configPath := flag.String("config", "config.json", "path to config file")
+	flag.Parse()
 
-	fs := flag.NewFlagSet(os.Args[0], flag.ContinueOnError)
-	configPath := fs.String("config", "config.json", "path to config file")
-	err := fs.Parse(os.Args[1:])
-	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			// The flag package has already printed the help text to stderr
-			os.Exit(0)
-		}
-		logger.Error("parsing flags", "error", err)
-		os.Exit(2)
-	}
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 
 	logger.Info("loading config", "config", *configPath)
 
