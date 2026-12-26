@@ -2,6 +2,7 @@ package server
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -36,9 +37,12 @@ func TestServer(t *testing.T) {
 		if err := store.SaveTiles(origin, tiles, [][]byte{[]byte("entries"), []byte("partial")}); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.SaveCheckpoint(origin, []byte(checkpoint(origin))); err != nil {
+		if err := errors.Join(store.SavePending(origin, []byte(checkpoint(origin))), store.CommitPending(origin)); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := store.SavePending(served, []byte(checkpoint(served))); err != nil {
+		t.Fatal(err)
 	}
 	// Files that exist, but aren't part of a log.
 	for _, name := range []string{"secret", hash(served) + "/secret", hash(served) + "/tile/0/secret", hash(served) + "/tile/0/.tmp-1"} {
@@ -93,6 +97,7 @@ func TestServer(t *testing.T) {
 		{log + "/tile/0/%2e%2e/%2e%2e/secret", "", ""},
 		{log + "/tile/..%2f..%2fsecret", "", ""},
 		{log + "/secret", "", ""},
+		{log + "/pending-checkpoint", "", ""},
 		{"/secret", "", ""},
 		{"/" + hash(notServed) + "/checkpoint", "", ""},
 		{"/" + hash(notServed) + "/tile/entries/x001/234", "", ""},

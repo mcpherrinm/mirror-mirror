@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -27,7 +28,7 @@ func TestSave(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, checkpoint := range []string{"old", "new"} {
-		if err := s.SaveCheckpoint(testOrigin, []byte(checkpoint)); err != nil {
+		if err := errors.Join(s.SavePending(testOrigin, []byte(checkpoint)), s.CommitPending(testOrigin)); err != nil {
 			t.Fatal(err)
 		}
 	}

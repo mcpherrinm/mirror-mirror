@@ -1,6 +1,7 @@
 package multireader
 
 import (
+	"bytes"
 	"context"
 	"crypto/mldsa"
 	"log/slog"
@@ -204,6 +205,37 @@ func names(sources []*Source) []string {
 		names = append(names, s.name)
 	}
 	return names
+}
+
+func TestReadTilesTruncated(t *testing.T) {
+	m, issuer, mirror := newTestReader(t)
+	m.sizes[issuer.Source], m.sizes[mirror.Source] = 256, 200
+	var entries, hashes []byte
+	for i := range torchwood.TileWidth {
+		var err error
+		if entries, err = torchwood.AppendTileEntry(entries, bytes.Repeat([]byte{byte(i)}, i)); err != nil {
+			t.Fatal(err)
+		}
+		hashes = append(hashes, bytes.Repeat([]byte{byte(i)}, tlog.HashSize)...)
+	}
+	// Only the issuer has the full tiles, and nobody has the partial ones.
+	issuer.files[issuerPath+"tile/entries/000"] = entries
+	issuer.files[issuerPath+"tile/0/000"] = hashes
+
+	const width = 3
+	data, err := m.ReadTiles(t.Context(), []tlog.Tile{
+		{H: torchwood.TileHeight, L: -1, W: width},
+		{H: torchwood.TileHeight, L: 0, W: width},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []byte{0, 0, 0, 1, 1, 0, 2, 2, 2}; !bytes.Equal(data[0], want) {
+		t.Errorf("got entries %v, want %v", data[0], want)
+	}
+	if want := hashes[:width*tlog.HashSize]; !bytes.Equal(data[1], want) {
+		t.Errorf("got hashes %x, want %x", data[1], want)
+	}
 }
 
 func TestReadTilesFailover(t *testing.T) {

@@ -26,6 +26,10 @@ type Mirror struct {
 	janitor *storage.Janitor
 	log     *slog.Logger
 
+	// pending is the checkpoint in storage that we last started syncing to. We
+	// haven't finished if it's larger than latest.
+	pending torchwood.Checkpoint
+
 	// Only Sync changes these, so it can read them without holding mu.
 	mu      sync.Mutex
 	latest  torchwood.Checkpoint // in storage; zero if none
@@ -48,8 +52,8 @@ type Progress struct {
 	StartedAt time.Time `json:"started_at"`
 }
 
-// New creates a Mirror of the reader's log, continuing from the checkpoint in
-// store if it has one. The reader must save its tiles to the same store.
+// New creates a Mirror of the reader's log, continuing from the checkpoints in
+// store if it has any. The reader must save its tiles to the same store.
 func New(reader *multireader.MultiReader, store *storage.Storage, janitor *storage.Janitor, logger *slog.Logger) (*Mirror, error) {
 	client, err := torchwood.NewClient(reader)
 	if err != nil {
@@ -59,12 +63,17 @@ func New(reader *multireader.MultiReader, store *storage.Storage, janitor *stora
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("reading stored checkpoint: %w", err)
 	}
+	pending, err := store.ReadPending(reader.Origin())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("reading pending checkpoint: %w", err)
+	}
 	return &Mirror{
 		reader:  reader,
 		client:  client,
 		storage: store,
 		janitor: janitor,
 		log:     logger.With("origin", reader.Origin()),
+		pending: pending,
 		latest:  latest,
 	}, nil
 }
@@ -128,12 +137,21 @@ func jitter(d time.Duration) time.Duration {
 // already stored, followed by the checkpoint itself. It must not be called
 // concurrently.
 //
-// If it fails, the stored checkpoint is unchanged. Tiles that were already saved
-// don't need to be downloaded again by the next Sync.
+// If it fails, the stored checkpoint is unchanged. The next Sync continues to the
+// same checkpoint, even if there's a later one, so that a growing log can't keep
+// us from finishing. Tiles that were already saved aren't downloaded again.
 func (m *Mirror) Sync(ctx context.Context) error {
 	c, signed, err := m.reader.Checkpoint(ctx)
 	if err != nil {
 		return err
+	}
+	resuming := m.pending.N > m.latest.N
+	if resuming {
+		if c.N < m.pending.N {
+			m.log.InfoContext(ctx, "sources are behind pending checkpoint", "size", c.N, "pending", m.pending.N)
+			return nil
+		}
+		c = m.pending
 	}
 	if m.latest.Origin != "" {
 		if c.N < m.latest.N {
@@ -149,7 +167,15 @@ func (m *Mirror) Sync(ctx context.Context) error {
 		}
 	}
 
-	m.log.InfoContext(ctx, "syncing", "from", m.latest.N, "to", c.N)
+	if !resuming {
+		if err := m.storage.SavePending(c.Origin, signed); err != nil {
+			// As with tiles, we can't do anything useful without working storage.
+			panic(fmt.Sprintf("saving pending checkpoint: %v", err))
+		}
+		m.pending = c
+	}
+
+	m.log.InfoContext(ctx, "syncing", "from", m.latest.N, "to", c.N, "resuming", resuming)
 	start := time.Now()
 	next := m.latest.N
 	m.mu.Lock()
@@ -177,8 +203,7 @@ func (m *Mirror) Sync(ctx context.Context) error {
 		return errors.Join(fmt.Errorf("read entries up to %d of %d", next, c.N), ctx.Err())
 	}
 
-	if err := m.storage.SaveCheckpoint(c.Origin, signed); err != nil {
-		// As with tiles, we can't do anything useful without working storage.
+	if err := m.storage.CommitPending(c.Origin); err != nil {
 		panic(fmt.Sprintf("saving checkpoint: %v", err))
 	}
 	// Now that a new checkpoint is persisted, clean up any old partial tiles

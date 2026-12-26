@@ -262,6 +262,37 @@ func TestSyncInterrupted(t *testing.T) {
 	}
 }
 
+// The log growing shouldn't change what an interrupted sync is working towards.
+func TestSyncPending(t *testing.T) {
+	t.Parallel()
+	l := newTestLog(t)
+	const first, second = 52*torchwood.TileWidth + 10, 54*torchwood.TileWidth + 20
+	l.grow(t, first, "entry")
+	l.mu.Lock()
+	delete(l.files, "tile/entries/051") // in the second batch
+	l.mu.Unlock()
+	if err := l.restart(t).Sync(t.Context()); err == nil {
+		t.Fatal("expected an error with a tile missing")
+	}
+
+	// The partial tiles of the first size are no longer served.
+	l.grow(t, second, "entry")
+	m := l.restart(t)
+	for _, want := range []int64{first, second} {
+		if err := m.Sync(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		c, err := storage.New(l.dir).ReadCheckpoint(testOrigin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.N != want {
+			t.Errorf("synced to size %d, want %d", c.N, want)
+		}
+	}
+	l.checkStored(t)
+}
+
 func TestSyncCancelled(t *testing.T) {
 	t.Parallel()
 	l := newTestLog(t)

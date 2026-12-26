@@ -19,6 +19,9 @@ import (
 // maxConcurrentWrites is how many tiles a SaveTiles call writes at a time.
 const maxConcurrentWrites = 128
 
+// pendingName is the file for a log's pending checkpoint.
+const pendingName = "pending-checkpoint"
+
 // Storage stores any number of logs in a directory, which can be the document
 // root of a webserver. Each log has a subdirectory, named for its origin's hash.
 type Storage struct {
@@ -53,11 +56,17 @@ func (s *Storage) ReadTile(origin string, t tlog.Tile) ([]byte, error) {
 	return os.ReadFile(s.path(origin, torchwood.TilePath(t)))
 }
 
-// SaveCheckpoint writes the signed checkpoint of the log with the given origin,
-// replacing any previous one. Every tile that it includes must be saved first,
-// as this is what tells readers that they're available.
-func (s *Storage) SaveCheckpoint(origin string, signed []byte) error {
-	return writeFile(s.path(origin, "checkpoint"), signed)
+// SavePending writes the signed checkpoint that the log with the given origin is
+// being synced to, replacing any previous one. It isn't served to readers.
+func (s *Storage) SavePending(origin string, signed []byte) error {
+	return writeFile(s.path(origin, pendingName), signed)
+}
+
+// CommitPending makes the pending checkpoint of the log with the given origin
+// its checkpoint, replacing any previous one. Every tile that it includes must be
+// saved first, as this is what tells readers that they're available.
+func (s *Storage) CommitPending(origin string) error {
+	return os.Rename(s.path(origin, pendingName), s.path(origin, "checkpoint"))
 }
 
 // ReadSignedCheckpoint reads the checkpoint of the log with the given origin, as
@@ -70,7 +79,16 @@ func (s *Storage) ReadSignedCheckpoint(origin string) ([]byte, error) {
 // error matches fs.ErrNotExist if there isn't one. Signatures aren't verified,
 // as that should be done before saving it.
 func (s *Storage) ReadCheckpoint(origin string) (torchwood.Checkpoint, error) {
-	signed, err := s.ReadSignedCheckpoint(origin)
+	return s.readCheckpoint(origin, "checkpoint")
+}
+
+// ReadPending is like ReadCheckpoint, for the pending checkpoint.
+func (s *Storage) ReadPending(origin string) (torchwood.Checkpoint, error) {
+	return s.readCheckpoint(origin, pendingName)
+}
+
+func (s *Storage) readCheckpoint(origin, name string) (torchwood.Checkpoint, error) {
+	signed, err := os.ReadFile(s.path(origin, name))
 	if err != nil {
 		return torchwood.Checkpoint{}, err
 	}
