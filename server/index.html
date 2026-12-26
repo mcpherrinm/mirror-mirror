@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>mirror-mirror</title>
+<h1>mirror-mirror</h1>
+<p id="message">Loading <a href="mirror.json">mirror.json</a></p>
+<table border="1" id="logs"></table>
+<p>Hover over a source's size to see when it was checked.</p>
+<script>
+const number = (n) => n?.toLocaleString() ?? "unknown";
+const time = (t) => t ? new Date(t).toLocaleString() : "never";
+
+function progress(s) {
+  if (!s) return "";
+  const percent = 100 * (s.verified - s.from) / (s.to - s.from);
+  return `${number(s.verified)} of ${number(s.to)} (${percent.toFixed(1)}%) since ${time(s.started_at)}`;
+}
+
+const shortName = (name) => name.replace("oid/1.3.6.1.4.1.", "");
+
+function addCell(row, tag, content, title = "") {
+  const cell = document.createElement(tag);
+  cell.append(content);
+  cell.title = title;
+  row.append(cell);
+}
+
+// A source's size, or nothing if we don't read the log from it.
+function addSource(row, source) {
+  if (source) addCell(row, "td", number(source.size), `Checked: ${time(source.checked_at)}`);
+  else addCell(row, "td", "");
+}
+
+// A row for each log, and a column for each mirror that any of them is read from.
+function render(table, logs) {
+  const sources = Object.values(logs).flatMap((log) => log.sources);
+  const mirrors = [...new Set(sources.filter((s) => s.type === "mirror").map((s) => s.name))].sort();
+  table.replaceChildren();
+
+  const header = table.insertRow();
+  for (const title of ["Log", "Size", "Syncing", "Issuer"]) addCell(header, "th", title);
+  for (const name of mirrors) addCell(header, "th", shortName(name), name);
+
+  for (const [origin, log] of Object.entries(logs)) {
+    const row = table.insertRow();
+    const link = document.createElement("a");
+    link.href = `${log.path}/checkpoint`;
+    link.textContent = shortName(origin);
+    addCell(row, "td", link, origin);
+    addCell(row, "td", number(log.size));
+    addCell(row, "td", progress(log.syncing));
+    addSource(row, log.sources.find((s) => s.type === "issuer"));
+    for (const name of mirrors) addSource(row, log.sources.find((s) => s.type === "mirror" && s.name === name));
+  }
+}
+
+async function update() {
+  const message = document.getElementById("message");
+  try {
+    const response = await fetch("mirror.json");
+    if (!response.ok) throw new Error(`status ${response.status}`);
+    const { logs } = await response.json();
+    render(document.getElementById("logs"), logs);
+    message.hidden = true;
+  } catch (error) {
+    message.textContent = `Failed to load mirror.json: ${error.message}`;
+    message.hidden = false;
+  }
+  setTimeout(update, 10_000);
+}
+update();
+</script>
+</html>

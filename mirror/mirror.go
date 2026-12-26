@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"sync"
 	"time"
 
 	"filippo.io/torchwood"
@@ -24,7 +25,26 @@ type Mirror struct {
 	janitor *storage.Janitor
 	log     *slog.Logger
 
-	latest torchwood.Checkpoint // in storage; zero if none
+	// Only Sync changes these, so it can read them without holding mu.
+	mu      sync.Mutex
+	latest  torchwood.Checkpoint // in storage; zero if none
+	syncing *Progress            // nil if there's nothing to sync
+}
+
+// Status describes our copy of a log, and the sources that it's read from.
+type Status struct {
+	Size    int64                      `json:"size"` // of the stored checkpoint; 0 if none
+	Syncing *Progress                  `json:"syncing,omitempty"`
+	Sources []multireader.SourceStatus `json:"sources"`
+}
+
+// Progress is how far a Sync has got. All of its sizes count from the start of
+// the log.
+type Progress struct {
+	From      int64     `json:"from"`
+	To        int64     `json:"to"`
+	Verified  int64     `json:"verified"` // and stored
+	StartedAt time.Time `json:"started_at"`
 }
 
 // New creates a Mirror of the reader's log, continuing from the checkpoint in
@@ -46,6 +66,23 @@ func New(reader *multireader.MultiReader, store *storage.Storage, janitor *stora
 		log:     logger.With("origin", reader.Origin()),
 		latest:  latest,
 	}, nil
+}
+
+// Origin is the origin of the log that this mirrors.
+func (m *Mirror) Origin() string {
+	return m.reader.Origin()
+}
+
+// Status returns the current status. It can be called during a Sync.
+func (m *Mirror) Status() Status {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	status := Status{Size: m.latest.N, Sources: m.reader.Sources()}
+	if m.syncing != nil {
+		progress := *m.syncing
+		status.Syncing = &progress
+	}
+	return status
 }
 
 // Run the mirror, syncing every interval, until ctx is cancelled.
@@ -96,9 +133,22 @@ func (m *Mirror) Sync(ctx context.Context) error {
 	m.log.InfoContext(ctx, "syncing", "from", m.latest.N, "to", c.N)
 	start := time.Now()
 	next := m.latest.N
+	m.mu.Lock()
+	m.syncing = &Progress{From: next, To: c.N, Verified: next, StartedAt: start.UTC().Truncate(time.Second)}
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		m.syncing = nil
+		m.mu.Unlock()
+	}()
 	// The client verifies the entries, and saves the tiles using the reader.
 	for i := range m.client.AllEntries(ctx, c.Tree, next) {
 		next = i + 1
+		if next%torchwood.TileWidth == 0 {
+			m.mu.Lock()
+			m.syncing.Verified = next
+			m.mu.Unlock()
+		}
 	}
 	if err := m.client.Err(); err != nil {
 		return fmt.Errorf("reading entries from %d: %w", next, err)
@@ -114,7 +164,9 @@ func (m *Mirror) Sync(ctx context.Context) error {
 	}
 	// Now that a new checkpoint is persisted, clean up any old partial tiles
 	m.janitor.Grown(ctx, c.Origin, m.latest.N, c.N)
+	m.mu.Lock()
 	m.latest = c
+	m.mu.Unlock()
 	m.log.InfoContext(ctx, "synced", "size", c.N, "duration", time.Since(start))
 	return nil
 }

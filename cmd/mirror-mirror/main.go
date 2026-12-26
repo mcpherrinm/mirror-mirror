@@ -80,11 +80,7 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 			return err
 		}
 		logger.Info("serving", "addr", listener.Addr().String())
-		var origins []string
-		for _, l := range logs {
-			origins = append(origins, l.Origin)
-		}
-		group.Go(func() error { return serve(ctx, listener, server.New(store, origins, logger)) })
+		group.Go(func() error { return serve(ctx, listener, server.New(store, mirrors, logger)) })
 	}
 	group.Go(func() error {
 		janitor.Run(ctx)

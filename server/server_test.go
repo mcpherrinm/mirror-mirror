@@ -12,12 +12,19 @@ import (
 
 	"filippo.io/torchwood"
 	"golang.org/x/mod/sumdb/tlog"
+	"mcpherrin.ca/mirror-mirror/mirror"
+	"mcpherrin.ca/mirror-mirror/multireader"
 	"mcpherrin.ca/mirror-mirror/storage"
 )
 
 func TestServer(t *testing.T) {
 	const served, notServed = "oid/1.3.6.1.4.1.32473.1.0.7", "oid/1.3.6.1.4.1.32473.1.0.8"
 	hash := func(origin string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(origin))) }
+
+	checkpoint := func(origin string) string {
+		// Storage doesn't check the signature.
+		return torchwood.Checkpoint{Origin: origin, N: 7}.String() + "\n— issuer AAAAAAA=\n"
+	}
 
 	dir := t.TempDir()
 	store := storage.New(dir)
@@ -29,7 +36,7 @@ func TestServer(t *testing.T) {
 		if err := store.SaveTiles(origin, tiles, [][]byte{[]byte("entries"), []byte("partial")}); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.SaveCheckpoint(origin, []byte("checkpoint")); err != nil {
+		if err := store.SaveCheckpoint(origin, []byte(checkpoint(origin))); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -40,13 +47,39 @@ func TestServer(t *testing.T) {
 		}
 	}
 
-	handler := New(store, []string{served}, slog.New(slog.DiscardHandler))
+	logger := slog.New(slog.DiscardHandler)
+	source, err := multireader.NewLogSource("issuer", "https://log.example", http.DefaultClient, "mirror-mirror-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := multireader.NewMultiReader(served, nil, []*multireader.Source{source}, store, logger)
+	m, err := mirror.New(reader, store, storage.NewJanitor(store, logger), logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := New(store, []*mirror.Mirror{m}, logger)
 	log := "/" + hash(served)
 	const text, binary = "text/plain; charset=utf-8", "application/octet-stream"
 	tests := []struct {
 		path, body, contentType string // no body means it's not found
 	}{
-		{log + "/checkpoint", "checkpoint", text},
+		{log + "/checkpoint", checkpoint(served), text},
+		{"/", string(index), "text/html; charset=utf-8"},
+		{"/mirror.json", fmt.Sprintf(`{
+  "logs": {
+    %q: {
+      "path": %q,
+      "size": 7,
+      "sources": [
+        {
+          "name": "issuer",
+          "type": "issuer"
+        }
+      ]
+    }
+  }
+}
+`, served, hash(served)), "application/json"},
 		{log + "/tile/entries/x001/234", "entries", binary},
 		{log + "/tile/0/005.p/7", "partial", binary},
 
@@ -61,7 +94,6 @@ func TestServer(t *testing.T) {
 		{log + "/tile/..%2f..%2fsecret", "", ""},
 		{log + "/secret", "", ""},
 		{"/secret", "", ""},
-		{"/", "", ""},
 		{"/" + hash(notServed) + "/checkpoint", "", ""},
 		{"/" + hash(notServed) + "/tile/entries/x001/234", "", ""},
 	}

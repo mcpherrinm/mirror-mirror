@@ -5,6 +5,8 @@ package server
 import (
 	"bytes"
 	"crypto/sha256"
+	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,41 +15,67 @@ import (
 	"time"
 
 	"filippo.io/torchwood"
+	"mcpherrin.ca/mirror-mirror/mirror"
 	"mcpherrin.ca/mirror-mirror/storage"
 )
 
+// index is a page that shows mirror.json as a table.
+//
+//go:embed index.html
+var index []byte
+
 type server struct {
 	store   *storage.Storage
-	origins map[string]string // by the hex SHA-256 hash of the origin
+	mirrors map[string]*mirror.Mirror // by the hex SHA-256 hash of the origin
 	log     *slog.Logger
 }
 
-// New creates a handler which serves the checkpoint and tiles of the logs with
-// the given origins. Everything else is a 404, even if it's in the storage's
-// directory: requests are parsed, instead of being used as file paths.
-func New(store *storage.Storage, origins []string, logger *slog.Logger) http.Handler {
-	s := &server{store: store, origins: make(map[string]string), log: logger}
-	for _, o := range origins {
-		s.origins[fmt.Sprintf("%x", sha256.Sum256([]byte(o)))] = o
+// New creates a handler which serves the checkpoint and tiles of each mirrored
+// log from storage. Their status is at /mirror.json, which / shows as a page.
+// Everything else is a 404, even if it's in the storage's directory: requests
+// are parsed, instead of being used as file paths.
+func New(store *storage.Storage, mirrors []*mirror.Mirror, logger *slog.Logger) http.Handler {
+	s := &server{store: store, mirrors: make(map[string]*mirror.Mirror), log: logger}
+	for _, m := range mirrors {
+		s.mirrors[fmt.Sprintf("%x", sha256.Sum256([]byte(m.Origin())))] = m
 	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		s.serve(w, r, index, nil, "text/html; charset=utf-8", "public, max-age=5")
+	})
+	mux.HandleFunc("GET /mirror.json", s.status)
 	mux.HandleFunc("GET /{hash}/checkpoint", s.checkpoint)
 	mux.HandleFunc("GET /{hash}/tile/{tile...}", s.tile)
 	return mux
 }
 
+// logStatus is the status of a log in mirror.json.
+type logStatus struct {
+	Path string `json:"path"` // of the log on this server
+	mirror.Status
+}
+
+func (s *server) status(w http.ResponseWriter, r *http.Request) {
+	logs := make(map[string]logStatus)
+	for hash, m := range s.mirrors {
+		logs[m.Origin()] = logStatus{hash, m.Status()}
+	}
+	data, err := json.MarshalIndent(map[string]any{"logs": logs}, "", "  ")
+	s.serve(w, r, append(data, '\n'), err, "application/json", "public, max-age=5")
+}
+
 func (s *server) checkpoint(w http.ResponseWriter, r *http.Request) {
-	origin, ok := s.origins[r.PathValue("hash")]
+	m, ok := s.mirrors[r.PathValue("hash")]
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	data, err := s.store.ReadSignedCheckpoint(origin)
+	data, err := s.store.ReadSignedCheckpoint(m.Origin())
 	s.serve(w, r, data, err, "text/plain; charset=utf-8", "public, max-age=5")
 }
 
 func (s *server) tile(w http.ResponseWriter, r *http.Request) {
-	origin, ok := s.origins[r.PathValue("hash")]
+	m, ok := s.mirrors[r.PathValue("hash")]
 	if !ok {
 		http.NotFound(w, r)
 		return
@@ -59,11 +87,11 @@ func (s *server) tile(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	data, err := s.store.ReadTile(origin, t)
+	data, err := s.store.ReadTile(m.Origin(), t)
 	s.serve(w, r, data, err, "application/octet-stream", "public, max-age=31536000, immutable")
 }
 
-// serve responds with the result of reading from storage.
+// serve responds with data, or an error if there was one getting it.
 func (s *server) serve(w http.ResponseWriter, r *http.Request, data []byte, err error, contentType, cacheControl string) {
 	if errors.Is(err, fs.ErrNotExist) {
 		http.NotFound(w, r)

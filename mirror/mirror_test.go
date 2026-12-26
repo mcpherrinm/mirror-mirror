@@ -36,9 +36,10 @@ type testLog struct {
 	signer *torchwood.CosignatureSigner
 	dir    string
 
-	mu    sync.Mutex        // held by requests, which can outlast a failed Sync
-	files map[string][]byte // served by the issuer
-	reads map[string]int    // requests for each file
+	mu     sync.Mutex        // held by requests, which can outlast a failed Sync
+	files  map[string][]byte // served by the issuer
+	reads  map[string]int    // requests for each file
+	onRead func(path string) // called for each request, if set
 
 	entries [][]byte
 	hashes  []tlog.Hash
@@ -60,6 +61,9 @@ func newTestLog(t *testing.T) *testLog {
 		defer l.mu.Unlock()
 		path := strings.TrimPrefix(r.URL.Path, "/7/")
 		l.reads[path]++
+		if l.onRead != nil {
+			l.onRead(path)
+		}
 		data, ok := l.files[path]
 		if !ok {
 			http.NotFound(w, r)
@@ -171,6 +175,36 @@ func TestSync(t *testing.T) {
 			}
 			l.checkStored(t)
 		})
+	}
+}
+
+func TestStatus(t *testing.T) {
+	l := newTestLog(t)
+	const size = 13000 // the last tile is read after the rest are verified
+	l.grow(t, size, "entry")
+	m := l.restart(t)
+	if s := m.Status(); s.Size != 0 || s.Syncing != nil || s.Sources[0].Size != nil {
+		t.Errorf("got status %+v before syncing", s)
+	}
+
+	var during Status
+	l.onRead = func(path string) {
+		if path == "tile/entries/050.p/200" {
+			during = m.Status()
+		}
+	}
+	if err := m.Sync(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if p := during.Syncing; during.Size != 0 || p == nil || p.From != 0 || p.To != size || p.Verified != 12800 {
+		t.Errorf("got status %+v with progress %+v while syncing", during, p)
+	}
+	s := m.Status()
+	if s.Size != size || s.Syncing != nil {
+		t.Errorf("got status %+v after syncing", s)
+	}
+	if src := s.Sources[0]; src.Type != "issuer" || src.Size == nil || *src.Size != size || src.CheckedAt.IsZero() {
+		t.Errorf("got source %+v after syncing", src)
 	}
 }
 

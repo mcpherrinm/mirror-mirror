@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"sync"
+	"time"
 
 	"filippo.io/torchwood"
 	"golang.org/x/mod/sumdb/note"
@@ -33,10 +34,11 @@ type MultiReader struct {
 	storage  *storage.Storage
 	log      *slog.Logger
 
-	mu     sync.Mutex           // protects the fields below
-	sizes  map[*Source]int64    // of each source's last verified checkpoint
-	latest torchwood.Checkpoint // largest verified checkpoint seen
-	signed []byte               // latest, signed only by the issuer; nil if none
+	mu      sync.Mutex            // protects the fields below
+	sizes   map[*Source]int64     // of each source's last verified checkpoint
+	checked map[*Source]time.Time // when that checkpoint was fetched
+	latest  torchwood.Checkpoint  // largest verified checkpoint seen
+	signed  []byte                // latest, signed only by the issuer; nil if none
 }
 
 var _ torchwood.TileReader = (*MultiReader)(nil)
@@ -51,12 +53,42 @@ func NewMultiReader(origin string, verifier note.Verifier, sources []*Source, st
 		storage:  store,
 		log:      logger.With("origin", origin),
 		sizes:    make(map[*Source]int64),
+		checked:  make(map[*Source]time.Time),
 	}
 }
 
 // Origin is the origin of the log that this reads.
 func (m *MultiReader) Origin() string {
 	return m.origin
+}
+
+// SourceStatus is what's known about a source's copy of a log.
+type SourceStatus struct {
+	Name string `json:"name"`
+	Type string `json:"type"` // "issuer" or "mirror"
+
+	// Size and CheckedAt are from the last valid checkpoint read from the
+	// source. They're omitted if there hasn't been one since we started.
+	Size      *int64    `json:"size,omitempty"`
+	CheckedAt time.Time `json:"checked_at,omitzero"`
+}
+
+// Sources returns the status of each source, without contacting them.
+func (m *MultiReader) Sources() []SourceStatus {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	statuses := make([]SourceStatus, 0, len(m.sources))
+	for _, s := range m.sources {
+		status := SourceStatus{Name: s.name, Type: "issuer", CheckedAt: m.checked[s].UTC().Truncate(time.Second)}
+		if s.cosigner != nil {
+			status.Type = "mirror"
+		}
+		if size, ok := m.sizes[s]; ok {
+			status.Size = &size
+		}
+		statuses = append(statuses, status)
+	}
+	return statuses
 }
 
 // Checkpoint fetches and verifies the checkpoint from every source, and returns
@@ -77,6 +109,7 @@ func (m *MultiReader) Checkpoint(ctx context.Context) (torchwood.Checkpoint, []b
 		})
 	}
 	wg.Wait()
+	now := time.Now()
 	if err := ctx.Err(); err != nil {
 		return torchwood.Checkpoint{}, nil, err
 	}
@@ -97,11 +130,12 @@ func (m *MultiReader) Checkpoint(ctx context.Context) (torchwood.Checkpoint, []b
 			m.log.ErrorContext(ctx, "split view: checkpoints have the same size but different hashes",
 				"source", s.name, "size", c.N, "hash", c.Hash, "want", m.latest.Hash)
 			errs[i] = fmt.Errorf("%s: checkpoint of size %d is inconsistent", s.name, c.N)
-			m.sizes[s] = 0
+			delete(m.sizes, s)
+			delete(m.checked, s)
 			continue
 		}
 		ok = true
-		m.sizes[s] = c.N
+		m.sizes[s], m.checked[s] = c.N, now
 		if m.signed == nil || c.N > m.latest.N {
 			m.latest, m.signed = c, signed[i]
 		}
