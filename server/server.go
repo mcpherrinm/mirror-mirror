@@ -4,11 +4,9 @@ package server
 
 import (
 	"bytes"
-	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -37,7 +35,7 @@ type server struct {
 func New(store *storage.Storage, mirrors []*mirror.Mirror, logger *slog.Logger) http.Handler {
 	s := &server{store: store, mirrors: make(map[string]*mirror.Mirror), log: logger}
 	for _, m := range mirrors {
-		s.mirrors[fmt.Sprintf("%x", sha256.Sum256([]byte(m.Origin())))] = m
+		s.mirrors[storage.OriginHash(m.Origin())] = m
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {

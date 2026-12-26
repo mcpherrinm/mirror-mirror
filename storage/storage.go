@@ -90,10 +90,15 @@ func (s *Storage) ReadCheckpoint(origin string) (torchwood.Checkpoint, error) {
 	return c, nil
 }
 
+// OriginHash is the hex SHA-256 hash of a log's origin. It names the log's
+// directory in storage, and is the log's path in a c2sp.org/tlog-mirror's URLs.
+func OriginHash(origin string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(origin)))
+}
+
 // path is where a file is stored, given its URL path relative to the log's.
 func (s *Storage) path(origin, urlPath string) string {
-	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(origin)))
-	return filepath.Join(s.dir, hash, filepath.FromSlash(urlPath))
+	return filepath.Join(s.dir, OriginHash(origin), filepath.FromSlash(urlPath))
 }
 
 // writeFile atomically writes a file that a webserver can read, creating its

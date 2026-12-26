@@ -2,7 +2,6 @@ package multireader
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 	"net/http"
 	"sync"
@@ -11,6 +10,8 @@ import (
 	"filippo.io/torchwood"
 	"golang.org/x/mod/sumdb/note"
 	"golang.org/x/mod/sumdb/tlog"
+
+	"mcpherrin.ca/mirror-mirror/storage"
 )
 
 const (
@@ -77,7 +78,7 @@ func (s *Source) logPath(origin string) string {
 	if s.cosigner == nil {
 		return "" // the URL is already the log's
 	}
-	return fmt.Sprintf("%x/", sha256.Sum256([]byte(origin)))
+	return storage.OriginHash(origin) + "/"
 }
 
 // policy is what a checkpoint of the log must satisfy when read from this
