@@ -170,7 +170,7 @@ func (m *MultiReader) ReadTiles(ctx context.Context, tiles []tlog.Tile) ([][]byt
 }
 
 func (m *MultiReader) readTile(ctx context.Context, t tlog.Tile) ([]byte, error) {
-	data, err := m.storage.ReadTile(m.Origin(), t)
+	data, err := m.storage.ReadTile(m.origin, t)
 	if err == nil {
 		return data, nil
 	}
@@ -231,7 +231,7 @@ func (m *MultiReader) sourcesFor(t tlog.Tile) []*Source {
 // and writes them to storage. It panics if that fails, as there's no way to
 // return an error, and we can't do anything useful without working storage.
 func (m *MultiReader) SaveTiles(tiles []tlog.Tile, data [][]byte) {
-	err := m.storage.SaveTiles(m.Origin(), tiles, data)
+	err := m.storage.SaveTiles(m.origin, tiles, data)
 	if err != nil {
 		panic(fmt.Sprintf("saving tiles: %v", err))
 	}

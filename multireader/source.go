@@ -50,7 +50,7 @@ func NewHTTPClient() *http.Client {
 // The userAgent is sent with every request, and is required. Mirror operators
 // have requirements for what it contains, so that they can identify clients.
 func NewMirrorSource(cosigner note.Verifier, url string, client *http.Client, userAgent string) (*Source, error) {
-	s, err := newSource(cosigner.Name(), url, client, userAgent)
+	s, err := NewLogSource(cosigner.Name(), url, client, userAgent)
 	if err != nil {
 		return nil, err
 	}
@@ -59,12 +59,8 @@ func NewMirrorSource(cosigner note.Verifier, url string, client *http.Client, us
 }
 
 // NewLogSource creates a source for a single log's own URL. An issuer's logs
-// should share a client. The name is only used for logging.
+// should share a client. The name identifies the source in logs and statuses.
 func NewLogSource(name, url string, client *http.Client, userAgent string) (*Source, error) {
-	return newSource(name, url, client, userAgent)
-}
-
-func newSource(name, url string, client *http.Client, userAgent string) (*Source, error) {
 	fetcher, err := torchwood.NewTileFetcher(url,
 		torchwood.WithHTTPClient(client), torchwood.WithUserAgent(userAgent))
 	if err != nil {
