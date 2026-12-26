@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"math/rand/v2"
 	"sync"
 	"time"
 
@@ -85,11 +86,24 @@ func (m *Mirror) Status() Status {
 	return status
 }
 
-// Run the mirror, syncing every interval, until ctx is cancelled.
+// Run the mirror, syncing about every interval, until ctx is cancelled. The
+// first sync is at a random time within the first interval.
+//
+// The times are random so that mirrors started together don't all poll their
+// sources at the same moment.
 func (m *Mirror) Run(ctx context.Context, interval time.Duration) {
 	// Clean up anything that was still queued when we last stopped.
 	m.janitor.Grown(ctx, m.reader.Origin(), 0, m.latest.N)
+	wait := time.Duration(0)
+	if interval > 0 {
+		wait = rand.N(interval)
+	}
 	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
 		err := m.Sync(ctx)
 		if ctx.Err() != nil {
 			return
@@ -97,12 +111,17 @@ func (m *Mirror) Run(ctx context.Context, interval time.Duration) {
 		if err != nil {
 			m.log.ErrorContext(ctx, "sync failed", "error", err)
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(interval):
-		}
+		wait = jitter(interval)
 	}
+}
+
+// jitter returns a random duration within 10% of d.
+func jitter(d time.Duration) time.Duration {
+	spread := int64(d / 10)
+	if spread <= 0 {
+		return d
+	}
+	return d + time.Duration(rand.Int64N(2*spread+1)-spread)
 }
 
 // Sync fetches the latest checkpoint, and stores everything in it that isn't

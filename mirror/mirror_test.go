@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"filippo.io/torchwood"
 	"golang.org/x/mod/sumdb/note"
@@ -291,5 +292,25 @@ func TestSyncInconsistent(t *testing.T) {
 			l.files = stored
 			l.checkStored(t)
 		})
+	}
+}
+
+func TestJitter(t *testing.T) {
+	const d = time.Minute
+	seen := make(map[time.Duration]bool)
+	for range 1000 {
+		got := jitter(d)
+		if got < d*9/10 || got > d*11/10 {
+			t.Fatalf("jitter(%v) = %v, want within 10%%", d, got)
+		}
+		seen[got] = true
+	}
+	if len(seen) < 2 {
+		t.Errorf("jitter(%v) always returned %v", d, jitter(d))
+	}
+	for _, d := range []time.Duration{0, 9} {
+		if got := jitter(d); got != d {
+			t.Errorf("jitter(%v) = %v, want it unchanged", d, got)
+		}
 	}
 }
