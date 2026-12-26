@@ -16,6 +16,7 @@ import (
 	"mcpherrin.ca/mirror-mirror/config"
 	"mcpherrin.ca/mirror-mirror/mirror"
 	"mcpherrin.ca/mirror-mirror/multireader"
+	"mcpherrin.ca/mirror-mirror/push"
 	"mcpherrin.ca/mirror-mirror/server"
 	"mcpherrin.ca/mirror-mirror/storage"
 )
@@ -79,6 +80,12 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	for _, m := range mirrors {
 		group.Go(func() error {
 			m.Run(ctx, time.Duration(cfg.PollSeconds)*time.Second)
+			return nil
+		})
+	}
+	for _, p := range newPushers(cfg, logs, store, logger) {
+		group.Go(func() error {
+			p.Run(ctx, time.Duration(cfg.PollSeconds)*time.Second, time.Duration(cfg.PushDelaySeconds)*time.Second)
 			return nil
 		})
 	}
@@ -149,4 +156,19 @@ func newMirrors(cfg *config.Config, logs []config.Log, store *storage.Storage, j
 		mirrors = append(mirrors, m)
 	}
 	return mirrors, nil
+}
+
+// newPushers creates a Pusher for each mirror that each of the logs is pushed to.
+func newPushers(cfg *config.Config, logs []config.Log, store *storage.Storage, logger *slog.Logger) []*push.Pusher {
+	mirrors := make(map[*config.LogMirror]*push.Mirror)
+	var pushers []*push.Pusher
+	for _, l := range logs {
+		for _, m := range l.PushMirrors {
+			if mirrors[m] == nil {
+				mirrors[m] = push.NewMirror(m.Verifier, m.URL, m.SubmissionURL, cfg.UserAgent)
+			}
+			pushers = append(pushers, push.New(l.Origin, l.Verifier, store, mirrors[m], logger))
+		}
+	}
+	return pushers
 }

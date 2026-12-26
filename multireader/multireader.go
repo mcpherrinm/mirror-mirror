@@ -203,7 +203,7 @@ func (m *MultiReader) readTile(ctx context.Context, t tlog.Tile) ([]byte, error)
 		if len(m.sourcesFor(full)) > 0 {
 			data, err := m.readTile(ctx, full)
 			if err == nil {
-				data, err = truncateTile(data, t)
+				data, err = storage.TruncateTile(data, t)
 			}
 			if err == nil {
 				return data, nil
@@ -212,26 +212,6 @@ func (m *MultiReader) readTile(ctx context.Context, t tlog.Tile) ([]byte, error)
 		}
 	}
 	return nil, fmt.Errorf("no source could read tile: %w", errors.Join(errs...))
-}
-
-// truncateTile returns the contents of the partial tile t, given those of the
-// full tile. The result isn't verified, just like any other tile that's read.
-func truncateTile(full []byte, t tlog.Tile) ([]byte, error) {
-	if t.L >= 0 {
-		size := t.W * tlog.HashSize
-		if len(full) < size {
-			return nil, fmt.Errorf("tile is only %d bytes", len(full))
-		}
-		return full[:size], nil
-	}
-	rest := full
-	for range t.W {
-		var err error
-		if _, rest, err = torchwood.ReadTileEntry(rest); err != nil {
-			return nil, err
-		}
-	}
-	return full[:len(full)-len(rest)], nil
 }
 
 // sourcesFor returns the sources whose checkpoint includes the tile.

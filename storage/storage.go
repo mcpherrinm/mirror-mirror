@@ -56,6 +56,26 @@ func (s *Storage) ReadTile(origin string, t tlog.Tile) ([]byte, error) {
 	return os.ReadFile(s.path(origin, torchwood.TilePath(t)))
 }
 
+// TruncateTile returns the contents of the partial tile t, given those of the
+// full tile. The result isn't verified.
+func TruncateTile(full []byte, t tlog.Tile) ([]byte, error) {
+	if t.L >= 0 {
+		size := t.W * tlog.HashSize
+		if len(full) < size {
+			return nil, fmt.Errorf("tile is only %d bytes", len(full))
+		}
+		return full[:size], nil
+	}
+	rest := full
+	for range t.W {
+		var err error
+		if _, rest, err = torchwood.ReadTileEntry(rest); err != nil {
+			return nil, err
+		}
+	}
+	return full[:len(full)-len(rest)], nil
+}
+
 // SavePending writes the signed checkpoint that the log with the given origin is
 // being synced to, replacing any previous one. It isn't served to readers.
 func (s *Storage) SavePending(origin string, signed []byte) error {

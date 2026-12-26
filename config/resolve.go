@@ -22,14 +22,19 @@ type Log struct {
 	Verifier note.Verifier
 	URL      string // of the log itself; empty to only read from mirrors
 	Mirrors  []*LogMirror
+
+	// PushMirrors are the mirrors to push the log to.
+	PushMirrors []*LogMirror
 }
 
-// LogMirror is a mirror that logs can be read from. Logs with the same mirror
+// LogMirror is a mirror that logs can be read from, or pushed to. Logs with the same mirror
 // have the same pointer.
 type LogMirror struct {
 	Verifier note.Verifier
 	URL      string
 	Realm    Realm // empty if unknown
+
+	SubmissionURL string // empty if unknown
 }
 
 // Trust Anchor IDs are OIDs relative to this
@@ -115,7 +120,7 @@ func (c *Config) resolveMirrors(cosigners *CosignerList, keys map[string]crypto.
 		if err != nil {
 			return nil, err
 		}
-		mirrors = append(mirrors, &LogMirror{Verifier: verifier, URL: m.BaseURL, Realm: m.Realm})
+		mirrors = append(mirrors, &LogMirror{Verifier: verifier, URL: m.BaseURL, Realm: m.Realm, SubmissionURL: m.SubmissionPrefix})
 	}
 	for _, m := range c.Mirrors {
 		verifier, err := torchwood.NewCosignatureVerifier(m.VKey)
@@ -125,7 +130,7 @@ func (c *Config) resolveMirrors(cosigners *CosignerList, keys map[string]crypto.
 		if findMirror(mirrors, verifier.Name()) != nil {
 			return nil, fmt.Errorf("there is more than one mirror named %q", verifier.Name())
 		}
-		mirrors = append(mirrors, &LogMirror{Verifier: verifier, URL: m.URL})
+		mirrors = append(mirrors, &LogMirror{Verifier: verifier, URL: m.URL, SubmissionURL: m.SubmissionURL})
 	}
 	return mirrors, nil
 }
@@ -162,21 +167,40 @@ func resolveLog(origin string, cfg LogConfig, cosigners *CosignerList, keys map[
 			}
 		}
 	} else {
-		for _, name := range cfg.Mirrors {
-			m := findMirror(mirrors, name)
-			if m == nil {
-				return Log{}, fmt.Errorf("unknown mirror %q", name)
-			}
-			if slices.Contains(l.Mirrors, m) {
-				return Log{}, fmt.Errorf("mirror %q is listed twice", name)
-			}
-			l.Mirrors = append(l.Mirrors, m)
+		var err error
+		if l.Mirrors, err = findMirrors(mirrors, cfg.Mirrors); err != nil {
+			return Log{}, err
+		}
+	}
+	var err error
+	if l.PushMirrors, err = findMirrors(mirrors, cfg.PushMirrors); err != nil {
+		return Log{}, fmt.Errorf("PushMirrors: %w", err)
+	}
+	for _, m := range l.PushMirrors {
+		if m.SubmissionURL == "" {
+			return Log{}, fmt.Errorf("PushMirrors: mirror %q has no submission URL", m.Verifier.Name())
 		}
 	}
 	if l.URL == "" && len(l.Mirrors) == 0 {
 		return Log{}, errors.New("nowhere to read it from, as it has no URL or mirrors")
 	}
 	return l, nil
+}
+
+// findMirrors returns the mirrors with the given names.
+func findMirrors(mirrors []*LogMirror, names []string) ([]*LogMirror, error) {
+	var found []*LogMirror
+	for _, name := range names {
+		m := findMirror(mirrors, name)
+		if m == nil {
+			return nil, fmt.Errorf("unknown mirror %q", name)
+		}
+		if slices.Contains(found, m) {
+			return nil, fmt.Errorf("mirror %q is listed twice", name)
+		}
+		found = append(found, m)
+	}
+	return found, nil
 }
 
 func findMirror(mirrors []*LogMirror, name string) *LogMirror {

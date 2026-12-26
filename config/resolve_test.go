@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -129,6 +130,51 @@ func TestResolveLogs(t *testing.T) {
 			}
 			if got := strings.Join(names, ","); got != tc.want {
 				t.Errorf("got mirrors %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestResolvePushMirrors(t *testing.T) {
+	vkey := newVKey(t, "example.com/mirror")
+	for _, tc := range []struct {
+		name  string
+		extra MirrorConfig
+		push  []string
+		want  []string // submission URLs
+		err   string
+	}{
+		{name: "default is none"},
+		{name: "listed and extra", extra: MirrorConfig{SubmissionURL: "https://submit.example.com"},
+			push: []string{leMirror, "example.com/mirror"},
+			want: []string{"https://log.twig.mtc.letsencrypt.org", "https://submit.example.com"}},
+		{name: "no submission URL", push: []string{"example.com/mirror"}, err: "no submission URL"},
+		{name: "unknown", push: []string{"example.com/other"}, err: "unknown mirror"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.extra.VKey, tc.extra.URL = vkey, "https://mirror.example.com"
+			cfg := &Config{
+				CosignersFile:    "testdata/cosigners.json",
+				CosignerKeysFile: "testdata/cosigners.pem",
+				Mirrors:          []MirrorConfig{tc.extra},
+				Logs:             map[string]LogConfig{leLog: {Mirrors: []string{}, PushMirrors: tc.push}},
+			}
+			logs, err := cfg.ResolveLogs()
+			if tc.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.err) {
+					t.Errorf("got error %v, want one containing %q", err, tc.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, m := range logs[0].PushMirrors {
+				got = append(got, m.SubmissionURL)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("got submission URLs %q, want %q", got, tc.want)
 			}
 		})
 	}

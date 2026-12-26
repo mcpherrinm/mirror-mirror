@@ -38,6 +38,12 @@ type Config struct {
 	// PollSeconds is how long to wait between checks of a log for new entries.
 	PollSeconds int
 
+	// PushDelaySeconds is how long a mirror in a log's PushMirrors can be missing
+	// a checkpoint that we have before we push to it. This allows us to only be a
+	// backup for whatever usually keeps it up to date. If it's zero, we push as
+	// soon as we have a new checkpoint.
+	PushDelaySeconds int
+
 	// Mirrors are additional to those in the cosigner list.
 	Mirrors []MirrorConfig
 
@@ -54,6 +60,10 @@ type MirrorConfig struct {
 
 	// URL is the mirror's monitoring prefix.
 	URL string
+
+	// SubmissionURL is the mirror's submission prefix. It's only required if the
+	// mirror is in a log's PushMirrors.
+	SubmissionURL string
 }
 
 // LogConfig is how to mirror a log. The zero value is a reasonable default.
@@ -71,6 +81,11 @@ type LogConfig struct {
 	// the cosigner list, so mirrors that aren't in it are tried for every log, and
 	// logs that aren't in it try every mirror.
 	Mirrors []string
+
+	// PushMirrors are the names of mirrors to push the log to when they've fallen
+	// behind us. They don't have to be in Mirrors. If it's missing, the log isn't
+	// pushed anywhere.
+	PushMirrors []string
 }
 
 // ParseConfig parses and validates a config.json document.
@@ -102,12 +117,20 @@ func (c *Config) validate() error {
 	if c.PollSeconds <= 0 {
 		errs = append(errs, errors.New("PollSeconds must be positive"))
 	}
+	if c.PushDelaySeconds < 0 {
+		errs = append(errs, errors.New("PushDelaySeconds must not be negative"))
+	}
 	if len(c.Logs) == 0 {
 		errs = append(errs, errors.New("Logs must have at least one log"))
 	}
 	for _, m := range c.Mirrors {
 		if err := validateURL(m.URL); err != nil {
 			errs = append(errs, fmt.Errorf("mirror %.60q: %w", m.VKey, err))
+		}
+		if m.SubmissionURL != "" {
+			if err := validateURL(m.SubmissionURL); err != nil {
+				errs = append(errs, fmt.Errorf("mirror %.60q: %w", m.VKey, err))
+			}
 		}
 	}
 	for origin, l := range c.Logs {
