@@ -5,29 +5,33 @@
 <h1>mirror-mirror</h1>
 <p id="message">Loading <a href="mirror.json">mirror.json</a></p>
 <table border="1" id="logs"></table>
-<p>Hover over a source's size to see when it was checked.</p>
 <script>
 const number = (n) => n?.toLocaleString() ?? "unknown";
-const time = (t) => t ? new Date(t).toLocaleString() : "never";
 
 function progress(s) {
   if (!s) return "";
   const percent = 100 * (s.verified - s.from) / (s.to - s.from);
-  return `${number(s.verified)} of ${number(s.to)} (${percent.toFixed(1)}%) since ${time(s.started_at)}`;
+  return `${number(s.verified)} of ${number(s.to)} (${percent.toFixed(1)}%) since ${new Date(s.started_at).toLocaleString()}`;
 }
 
 const shortName = (name) => name.replace("oid/1.3.6.1.4.1.", "");
 
-function addCell(row, tag, content, title = "") {
+function addCell(row, tag, content) {
   const cell = document.createElement(tag);
   cell.append(content);
-  cell.title = title;
   row.append(cell);
+  return cell;
+}
+
+// A copy's size, shaded if it's behind the largest copy of the log.
+function addSize(row, size, largest) {
+  const cell = addCell(row, "td", number(size));
+  if (size < largest) cell.style.background = "lightgrey";
 }
 
 // A source's size, or nothing if we don't read the log from it.
-function addSource(row, source) {
-  if (source) addCell(row, "td", number(source.size), `Checked: ${time(source.checked_at)}`);
+function addSource(row, source, largest) {
+  if (source) addSize(row, source.size, largest);
   else addCell(row, "td", "");
 }
 
@@ -39,18 +43,19 @@ function render(table, logs) {
 
   const header = table.insertRow();
   for (const title of ["Log", "Size", "Syncing", "Issuer"]) addCell(header, "th", title);
-  for (const name of mirrors) addCell(header, "th", shortName(name), name);
+  for (const name of mirrors) addCell(header, "th", shortName(name));
 
   for (const [origin, log] of Object.entries(logs)) {
+    const largest = Math.max(log.size, ...log.sources.map((s) => s.size ?? 0));
     const row = table.insertRow();
     const link = document.createElement("a");
     link.href = `${log.path}/checkpoint`;
     link.textContent = shortName(origin);
-    addCell(row, "td", link, origin);
-    addCell(row, "td", number(log.size));
+    addCell(row, "td", link);
+    addSize(row, log.size, largest);
     addCell(row, "td", progress(log.syncing));
-    addSource(row, log.sources.find((s) => s.type === "issuer"));
-    for (const name of mirrors) addSource(row, log.sources.find((s) => s.type === "mirror" && s.name === name));
+    addSource(row, log.sources.find((s) => s.type === "issuer"), largest);
+    for (const name of mirrors) addSource(row, log.sources.find((s) => s.type === "mirror" && s.name === name), largest);
   }
 }
 
