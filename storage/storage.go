@@ -1,12 +1,18 @@
 // Package storage stores logs on disk, with the layout of a c2sp.org/tlog-mirror
 // so that they can be served by a standard webserver.
+//
+// Entry bundles are gzipped, without changing their names, so the webserver must
+// add "Content-Encoding: gzip" to everything in tile/entries/. This is the same
+// as Sunlight's storage. Hash tiles aren't compressible, so they're stored as is.
 package storage
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -40,11 +46,17 @@ func (s *Storage) SaveTiles(origin string, tiles []tlog.Tile, data [][]byte) err
 	group.SetLimit(maxConcurrentWrites)
 	for i, t := range tiles {
 		group.Go(func() error {
-			path := s.path(origin, torchwood.TilePath(t))
-			if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data[i]) {
+			if old, err := s.ReadTile(origin, t); err == nil && bytes.Equal(old, data[i]) {
 				return nil // writing is much slower than reading
 			}
-			return writeFile(path, data[i])
+			stored := data[i]
+			if Gzipped(t) {
+				var err error
+				if stored, err = compress(stored); err != nil {
+					return err
+				}
+			}
+			return writeFile(s.path(origin, torchwood.TilePath(t)), stored)
 		})
 	}
 	return group.Wait()
@@ -53,7 +65,24 @@ func (s *Storage) SaveTiles(origin string, tiles []tlog.Tile, data [][]byte) err
 // ReadTile reads a tile of the log with the given origin. The error matches
 // fs.ErrNotExist if it hasn't been saved.
 func (s *Storage) ReadTile(origin string, t tlog.Tile) ([]byte, error) {
+	data, err := s.ReadStoredTile(origin, t)
+	if err != nil || !Gzipped(t) {
+		return data, err
+	}
+	if data, err = decompress(data); err != nil {
+		return nil, fmt.Errorf("decompressing %s: %w", torchwood.TilePath(t), err)
+	}
+	return data, nil
+}
+
+// ReadStoredTile is like ReadTile, but doesn't decompress tiles that are Gzipped.
+func (s *Storage) ReadStoredTile(origin string, t tlog.Tile) ([]byte, error) {
 	return os.ReadFile(s.path(origin, torchwood.TilePath(t)))
+}
+
+// Gzipped returns whether a tile is stored gzipped, which entry bundles are.
+func Gzipped(t tlog.Tile) bool {
+	return t.L == -1
 }
 
 // TruncateTile returns the contents of the partial tile t, given those of the
@@ -137,6 +166,28 @@ func OriginHash(origin string) string {
 // path is where a file is stored, given its URL path relative to the log's.
 func (s *Storage) path(origin, urlPath string) string {
 	return filepath.Join(s.dir, OriginHash(origin), filepath.FromSlash(urlPath))
+}
+
+// compress uses the default level, as Sunlight does, so that our files are the
+// same as its are if built with the same version of Go.
+func compress(data []byte) ([]byte, error) {
+	var b bytes.Buffer
+	w := gzip.NewWriter(&b)
+	if _, err := w.Write(data); err != nil {
+		return nil, err
+	}
+	if err := w.Close(); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
+}
+
+func decompress(data []byte) ([]byte, error) {
+	r, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	return io.ReadAll(r) // which also verifies the checksum
 }
 
 // writeFile atomically writes a file that a webserver can read, creating its

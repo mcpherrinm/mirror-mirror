@@ -153,8 +153,24 @@ func (l *testLog) restart(t *testing.T) *Mirror {
 // checkStored checks that everything served by the issuer has been stored.
 func (l *testLog) checkStored(t *testing.T) {
 	t.Helper()
+	// Read it as Sunlight does, to check that our storage is compatible.
+	stored, err := torchwood.NewTileFS(os.DirFS(filepath.Join(l.dir, testOriginHash)), torchwood.WithGzipDataTiles())
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := func(path string) ([]byte, error) {
+		tile, err := torchwood.ParseTilePath(path)
+		if err != nil {
+			return stored.ReadEndpoint(t.Context(), path) // the checkpoint
+		}
+		data, err := stored.ReadTiles(t.Context(), []tlog.Tile{tile})
+		if err != nil {
+			return nil, err
+		}
+		return data[0], nil
+	}
 	for path, want := range l.files {
-		got, err := os.ReadFile(filepath.Join(l.dir, testOriginHash, filepath.FromSlash(path)))
+		got, err := read(path)
 		if err != nil {
 			t.Error(err)
 		} else if !bytes.Equal(got, want) {

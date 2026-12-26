@@ -85,7 +85,11 @@ func (s *server) tile(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	data, err := s.store.ReadTile(m.Origin(), t)
+	data, err := s.store.ReadStoredTile(m.Origin(), t)
+	if err == nil && storage.Gzipped(t) {
+		// c2sp.org/tlog-tiles allows this whatever the request's Accept-Encoding.
+		w.Header().Set("Content-Encoding", "gzip")
+	}
 	s.serve(w, r, data, err, "application/octet-stream", "public, max-age=31536000, immutable")
 }
 

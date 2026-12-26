@@ -1,9 +1,11 @@
 package server
 
 import (
+	"compress/gzip"
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -112,8 +114,20 @@ func TestServer(t *testing.T) {
 				}
 				return
 			}
-			if w.Code != http.StatusOK || w.Body.String() != tc.body {
-				t.Errorf("got status %d with body %q, want %q", w.Code, w.Body, tc.body)
+			body := w.Body.String()
+			if w.Header().Get("Content-Encoding") == "gzip" {
+				r, err := gzip.NewReader(w.Body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				decompressed, err := io.ReadAll(r)
+				if err != nil {
+					t.Fatal(err)
+				}
+				body = string(decompressed)
+			}
+			if w.Code != http.StatusOK || body != tc.body {
+				t.Errorf("got status %d with body %q, want %q", w.Code, body, tc.body)
 			}
 			if got := w.Header().Get("Content-Type"); got != tc.contentType {
 				t.Errorf("got content type %q, want %q", got, tc.contentType)

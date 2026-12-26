@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"filippo.io/torchwood"
@@ -33,17 +34,22 @@ func TestSave(t *testing.T) {
 		}
 	}
 
-	for path, want := range map[string]string{
+	for urlPath, want := range map[string]string{
 		"tile/entries/x001/234": "entries",
 		"tile/0/005":            "full",
 		"tile/1/000.p/7":        "partial",
 		"checkpoint":            "new",
 	} {
-		path = filepath.Join(dir, testOriginHash, filepath.FromSlash(path))
+		path := filepath.Join(dir, testOriginHash, filepath.FromSlash(urlPath))
 		got, err := os.ReadFile(path)
 		if err != nil {
 			t.Error(err)
 			continue
+		}
+		if strings.HasPrefix(urlPath, "tile/entries/") {
+			if got, err = decompress(got); err != nil {
+				t.Errorf("%s isn't gzipped: %v", path, err)
+			}
 		}
 		if string(got) != want {
 			t.Errorf("%s contains %q, want %q", path, got, want)
@@ -54,6 +60,12 @@ func TestSave(t *testing.T) {
 		}
 		if info.Mode().Perm() != 0o644 {
 			t.Errorf("%s has mode %v, so a webserver may not be able to read it", path, info.Mode())
+		}
+	}
+
+	for i, want := range []string{"entries", "full", "partial"} {
+		if got, err := s.ReadTile(testOrigin, tiles[i]); err != nil || string(got) != want {
+			t.Errorf("ReadTile(%v) = %q, %v, want %q", tiles[i], got, err, want)
 		}
 	}
 
