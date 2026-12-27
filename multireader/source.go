@@ -14,13 +14,8 @@ import (
 	"mcpherrin.ca/mirror-mirror/storage"
 )
 
-const (
-	// readTimeout (including retries) to read checkpoints and tiles
-	readTimeout = 10 * time.Second
-
-	// failureCooldown is how long to avoid a source after it fails.
-	failureCooldown = time.Minute
-)
+// failureCooldown is how long to avoid a source after it fails.
+const failureCooldown = time.Minute
 
 // Source is somewhere that logs can be read from: either a mirror, or a log's own
 // URL.
@@ -94,8 +89,6 @@ func (s *Source) policy(origin string, log note.Verifier) torchwood.Policy {
 // readCheckpoint fetches and verifies this source's checkpoint of a log. It also
 // returns the signed checkpoint, with every signature but the log's removed.
 func (s *Source) readCheckpoint(ctx context.Context, origin string, log note.Verifier) (torchwood.Checkpoint, []byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, readTimeout)
-	defer cancel()
 	data, err := s.fetcher.ReadEndpoint(ctx, s.logPath(origin)+"checkpoint")
 	if err != nil {
 		return torchwood.Checkpoint{}, nil, fmt.Errorf("fetching checkpoint: %w", err)
@@ -122,9 +115,7 @@ func (s *Source) readCheckpoint(ctx context.Context, origin string, log note.Ver
 // source's checkpoint includes, as failing to read a full tile marks the source as
 // unhealthy.
 func (s *Source) readTile(ctx context.Context, origin string, t tlog.Tile) ([]byte, error) {
-	readCtx, cancel := context.WithTimeout(ctx, readTimeout)
-	defer cancel()
-	data, err := s.fetcher.ReadEndpoint(readCtx, s.logPath(origin)+torchwood.TilePath(t))
+	data, err := s.fetcher.ReadEndpoint(ctx, s.logPath(origin)+torchwood.TilePath(t))
 	if err != nil {
 		// Sources may delete partial tiles once they have the full one, so not
 		// having one doesn't mean that anything is wrong.
