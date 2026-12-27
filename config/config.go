@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"time"
 )
 
 // Config is the main mirror-mirror config file JSON
@@ -35,14 +36,13 @@ type Config struct {
 	// provide the keys of logs, but not their URLs.
 	LogListFiles []string
 
-	// PollSeconds is how long to wait between checks of a log for new entries.
-	PollSeconds int
+	// PollInterval is how long to wait between checks of a log for new entries.
+	PollInterval time.Duration
 
-	// PushDelaySeconds is how long a mirror in a log's PushMirrors can be missing
+	// PushDelay is how long a mirror in a log's PushMirrors can be missing
 	// a checkpoint that we have before we push to it. This allows us to only be a
-	// backup for whatever usually keeps it up to date. If it's zero, we push as
-	// soon as we have a new checkpoint.
-	PushDelaySeconds int
+	// backup for whatever usually keeps it up to date.
+	PushDelay time.Duration
 
 	// Mirrors are additional to those in the cosigner list.
 	Mirrors []MirrorConfig
@@ -91,8 +91,10 @@ type LogConfig struct {
 // ParseConfig parses and validates a config.json document.
 func ParseConfig(data []byte) (*Config, error) {
 	var cfg Config
-	// Otherwise a misspelled name would be silently ignored.
-	if err := json.Unmarshal(data, &cfg, json.RejectUnknownMembers(true)); err != nil {
+	if err := json.Unmarshal(data, &cfg,
+		json.RejectUnknownMembers(true),
+		json.WithUnmarshalers(json.UnmarshalFunc(unmarshalDuration)),
+	); err != nil {
 		return nil, err
 	}
 	if err := cfg.validate(); err != nil {
@@ -114,11 +116,11 @@ func (c *Config) validate() error {
 	if (c.CosignersFile == "") != (c.CosignerKeysFile == "") {
 		errs = append(errs, errors.New("CosignersFile and CosignerKeysFile must be used together"))
 	}
-	if c.PollSeconds <= 0 {
-		errs = append(errs, errors.New("PollSeconds must be positive"))
+	if c.PollInterval < time.Minute {
+		errs = append(errs, errors.New("PollInterval must be at least one minute"))
 	}
-	if c.PushDelaySeconds < 0 {
-		errs = append(errs, errors.New("PushDelaySeconds must not be negative"))
+	if c.PushDelay < 0 {
+		errs = append(errs, errors.New("PushDelay must not be negative"))
 	}
 	if len(c.Logs) == 0 {
 		errs = append(errs, errors.New("Logs must have at least one log"))
@@ -142,6 +144,19 @@ func (c *Config) validate() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+func unmarshalDuration(data []byte, d *time.Duration) error {
+	var s string
+	if err := json.Unmarshal(data, &s); err != nil {
+		return err
+	}
+	parsed, err := time.ParseDuration(s)
+	if err != nil {
+		return err
+	}
+	*d = parsed
+	return nil
 }
 
 func validateURL(s string) error {

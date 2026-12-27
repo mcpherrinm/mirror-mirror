@@ -85,14 +85,14 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 
 	for _, m := range mirrors {
 		group.Go(func() error {
-			m.Run(ctx, time.Duration(cfg.PollSeconds)*time.Second)
+			m.Run(ctx, cfg.PollInterval)
 			return nil
 		})
 	}
 
 	for _, p := range pushers {
 		group.Go(func() error {
-			p.Run(ctx, time.Duration(cfg.PollSeconds)*time.Second, time.Duration(cfg.PushDelaySeconds)*time.Second)
+			p.Run(ctx, cfg.PollInterval, cfg.PushDelay)
 			return nil
 		})
 	}

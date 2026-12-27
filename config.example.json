@@ -4,7 +4,7 @@
   "UserAgent": "mirror-mirror (put your contact info here, perhaps operator@example.com)",
   "CosignersFile": "config/testdata/cosigners.json",
   "CosignerKeysFile": "config/testdata/cosigners.pem",
-  "PollSeconds": 60,
+  "PollInterval": "60s",
   "Logs": {
     "oid/1.3.6.1.4.1.11129.11.99.3.0.1": {},
     "oid/1.3.6.1.4.1.44494.3.1.3.0.1": {},
