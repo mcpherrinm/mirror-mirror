@@ -50,7 +50,7 @@ func main() {
 	logger.Info("stopped")
 }
 
-// run mirrors and serves every log in the config until the context is cancelled.
+// run the mirror-mirror service
 func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	store := storage.New(cfg.DataDir)
 	janitor := storage.NewJanitor(store, logger)
@@ -63,32 +63,40 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 		return err
 	}
 
+	pushers := newPushers(cfg, logs, store, logger)
+
 	group, ctx := errgroup.WithContext(ctx)
+
 	if cfg.ListenAddr != "" {
-		// Listen before starting anything else, as it's the most likely to fail.
 		listener, err := net.Listen("tcp", cfg.ListenAddr)
 		if err != nil {
 			return err
 		}
 		logger.Info("serving", "addr", listener.Addr().String())
-		group.Go(func() error { return serve(ctx, listener, server.New(store, mirrors, logger)) })
+		group.Go(func() error {
+			return serve(ctx, listener, server.New(store, mirrors, logger))
+		})
 	}
+
 	group.Go(func() error {
 		janitor.Run(ctx)
 		return nil
 	})
+
 	for _, m := range mirrors {
 		group.Go(func() error {
 			m.Run(ctx, time.Duration(cfg.PollSeconds)*time.Second)
 			return nil
 		})
 	}
-	for _, p := range newPushers(cfg, logs, store, logger) {
+
+	for _, p := range pushers {
 		group.Go(func() error {
 			p.Run(ctx, time.Duration(cfg.PollSeconds)*time.Second, time.Duration(cfg.PushDelaySeconds)*time.Second)
 			return nil
 		})
 	}
+
 	return group.Wait()
 }
 
