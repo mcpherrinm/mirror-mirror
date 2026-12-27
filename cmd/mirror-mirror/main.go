@@ -5,12 +5,10 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
 	"golang.org/x/sync/errgroup"
 	"mcpherrin.ca/mirror-mirror/config"
@@ -67,16 +65,9 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 
 	group, ctx := errgroup.WithContext(ctx)
 
-	if cfg.ListenAddr != "" {
-		listener, err := net.Listen("tcp", cfg.ListenAddr)
-		if err != nil {
-			return err
-		}
-		logger.Info("serving", "addr", listener.Addr().String())
-		group.Go(func() error {
-			return serve(ctx, listener, server.New(store, mirrors, logger))
-		})
-	}
+	group.Go(func() error {
+		return server.Run(ctx, cfg.ListenAddr, store, mirrors, logger)
+	})
 
 	group.Go(func() error {
 		janitor.Run(ctx)
@@ -98,32 +89,6 @@ func run(ctx context.Context, cfg *config.Config, logger *slog.Logger) error {
 	}
 
 	return group.Wait()
-}
-
-// serve serves HTTP until the context is cancelled, and then gives requests a
-// few seconds to finish.
-func serve(ctx context.Context, listener net.Listener, handler http.Handler) error {
-	srv := &http.Server{
-		Handler:           handler,
-		ReadHeaderTimeout: 10 * time.Second,
-		WriteTimeout:      time.Minute,
-		IdleTimeout:       2 * time.Minute,
-	}
-	stopped := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() {
-		defer close(stopped)
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if srv.Shutdown(ctx) != nil {
-			srv.Close()
-		}
-	})
-	err := srv.Serve(listener)
-	if !stop() {
-		<-stopped
-		return nil
-	}
-	return fmt.Errorf("serving HTTP: %w", err)
 }
 
 // newMirrors creates a Mirror for each of the logs. They share a Source for each

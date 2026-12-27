@@ -63,7 +63,7 @@ func TestServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := New(store, []*mirror.Mirror{m}, logger)
+	handler := handler(store, []*mirror.Mirror{m}, logger)
 	log := "/" + hash(served)
 	const text, binary = "text/plain; charset=utf-8", "application/octet-stream"
 	tests := []struct {

@@ -4,11 +4,14 @@ package server
 
 import (
 	"bytes"
+	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"time"
 
@@ -28,15 +31,58 @@ type server struct {
 	log     *slog.Logger
 }
 
-// New creates a handler which serves the checkpoint and tiles of each mirrored
-// log from storage. Their status is at /mirror.json, which / shows as a page.
-// Everything else is a 404, even if it's in the storage's directory: requests
-// are parsed, instead of being used as file paths.
-func New(store *storage.Storage, mirrors []*mirror.Mirror, logger *slog.Logger) http.Handler {
+// Run a webserver. Returns early if listenAddr is empty.
+func Run(ctx context.Context, listenAddr string, store *storage.Storage, mirrors []*mirror.Mirror, logger *slog.Logger) error {
+	if listenAddr == "" {
+		// Don't run a server if no listen address configured
+		return nil
+	}
+
+	srv := &http.Server{
+		Handler:           handler(store, mirrors, logger),
+		ReadHeaderTimeout: 10 * time.Second,
+		WriteTimeout:      time.Minute,
+		IdleTimeout:       2 * time.Minute,
+	}
+
+	listener, err := net.Listen("tcp", listenAddr)
+	if err != nil {
+		return err
+	}
+	logger.Info("serving", "addr", listener.Addr().String())
+
+	// Allow a graceful shutdown
+	stopped := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(stopped)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		if srv.Shutdown(ctx) != nil {
+			srv.Close()
+		}
+	})
+
+	err = srv.Serve(listener)
+	if !stop() {
+		<-stopped
+		return nil
+	}
+
+	return fmt.Errorf("serving HTTP: %w", err)
+}
+
+// logStatus is the status of a log in mirror.json.
+type logStatus struct {
+	Path string `json:"path"` // of the log on this server
+	mirror.Status
+}
+
+func handler(store *storage.Storage, mirrors []*mirror.Mirror, logger *slog.Logger) http.Handler {
 	s := &server{store: store, mirrors: make(map[string]*mirror.Mirror), log: logger}
 	for _, m := range mirrors {
 		s.mirrors[storage.OriginHash(m.Origin())] = m
 	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		s.serve(w, r, index, nil, "text/html; charset=utf-8", "public, max-age=5")
@@ -44,13 +90,8 @@ func New(store *storage.Storage, mirrors []*mirror.Mirror, logger *slog.Logger) 
 	mux.HandleFunc("GET /mirror.json", s.status)
 	mux.HandleFunc("GET /{hash}/checkpoint", s.checkpoint)
 	mux.HandleFunc("GET /{hash}/tile/{tile...}", s.tile)
-	return mux
-}
 
-// logStatus is the status of a log in mirror.json.
-type logStatus struct {
-	Path string `json:"path"` // of the log on this server
-	mirror.Status
+	return mux
 }
 
 func (s *server) status(w http.ResponseWriter, r *http.Request) {
