@@ -16,8 +16,8 @@ func TestParseCosigners(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseCosignerList: %v", err)
 	}
-	if list.Version != "10.0.6" {
-		t.Errorf("Version = %q, want 10.0.6", list.Version)
+	if list.Version != "10.0.9" {
+		t.Errorf("Version = %q, want 10.0.9", list.Version)
 	}
 	if len(list.Operators) != 9 || len(list.Issuers) != 14 || len(list.Mirrors) != 9 {
 		t.Errorf("got %d operators, %d issuers, %d mirrors; want 9, 14, 9",

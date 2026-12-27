@@ -1,6 +1,6 @@
 {
-  "timestamp": "2026-12-24T13:43:29Z",
-  "version": "10.0.6",
+  "timestamp": "2026-12-27T13:40:24Z",
+  "version": "10.0.9",
   "operators": [
     {
       "name": "mtcs.dev Test CA Operator",
